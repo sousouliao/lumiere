@@ -4,6 +4,21 @@ All notable user-visible changes to Lumiere are documented in this file.
 
 ## [Unreleased]
 
+Target version: `0.13.1`
+Release platforms: Windows
+
+### Fixed
+
+- Follow the Windows system taskbar theme (`SystemUsesLightTheme`) instead of the app theme when rendering the tray icon, preventing a dark silhouette on dark taskbars under custom light-app / dark-taskbar configurations.
+- Premultiply BGRA color channels by alpha when tinting the Windows tray icon bitmap so transparent pixels and anti-aliased edges render cleanly.
+
+### Known limitations
+
+- The Windows installer is not Authenticode signed; Windows may show an unknown-publisher or SmartScreen warning, or block execution. Verify the downloaded EXE against `SHA256SUMS` before running.
+- Windows Graphics Capture retains its system capture border. Output remains sRGB Visual Match PNG, not HDR-preserved export.
+- Automatic startup after Windows sign-in and changes made in Windows Startup Apps retain the installed-release verification limitation from v0.8.0.
+- Public release artifacts are published for Windows x64; macOS arm64 remains an unsigned personal local build (`pnpm package:mac`).
+
 ## [0.13.0] - 2026-12-03
 
 Release platforms: Windows
