@@ -4,7 +4,8 @@ All notable user-visible changes to Lumiere are documented in this file.
 
 ## [Unreleased]
 
-Target version: `0.13.2`
+## [0.13.2] - 2026-12-04
+
 Release platforms: Windows
 
 ### Changed
@@ -381,6 +382,7 @@ Release platforms: macOS
 - HDR-preserved export is not supported; the official output is sRGB Visual Match.
 - Windows release artifacts are not included in this version.
 
+[0.13.2]: https://github.com/sousouliao/lumiere/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/sousouliao/lumiere/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/sousouliao/lumiere/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/sousouliao/lumiere/compare/v0.11.0...v0.12.0
