@@ -67,7 +67,8 @@ export class AppController {
     this.deps.shortcuts.initialize(this.deps.settingsStore.get().captureShortcuts)
     this.deps.trayManager.init()
     if (this.deps.platform === 'windows') {
-      this.deps.trayPopup.prepare()
+      const popupWindow = this.deps.trayPopup.prepare()
+      this.deps.trayManager.attachSystemThemeWindow(popupWindow)
     }
     this.syncTraySnapshot()
     void this.refreshCaptureSurface()

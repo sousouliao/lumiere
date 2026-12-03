@@ -2,23 +2,60 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({}))
 
-import { isDarkSystemTrayTheme, tintTrayBitmap } from './tray-manager'
+import {
+  isDarkSystemTrayTheme,
+  parseWindowsSystemUsesLightTheme,
+  tintTrayBitmap,
+} from './tray-manager'
 
 describe('tray-manager theme and bitmap helpers', () => {
-  it('follows Windows system integrated UI theme independently of app theme', () => {
+  it('parses Windows SystemUsesLightTheme registry output', () => {
+    const darkOutput = [
+      'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize',
+      '    SystemUsesLightTheme    REG_DWORD    0x0',
+    ].join('\r\n')
+    const lightOutput = [
+      'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize',
+      '    SystemUsesLightTheme    REG_DWORD    0x1',
+    ].join('\r\n')
+
+    expect(parseWindowsSystemUsesLightTheme(darkOutput)).toBe(true)
+    expect(parseWindowsSystemUsesLightTheme(lightOutput)).toBe(false)
+    expect(parseWindowsSystemUsesLightTheme('ERROR: The system was unable to find the key.')).toBe(
+      null,
+    )
+  })
+
+  it('prefers explicit Windows taskbar registry theme over Electron nativeTheme', () => {
     expect(
-      isDarkSystemTrayTheme({
-        shouldUseDarkColors: false,
-        shouldUseDarkColorsForSystemIntegratedUI: true,
-      }),
+      isDarkSystemTrayTheme(
+        {
+          shouldUseDarkColors: false,
+          shouldUseDarkColorsForSystemIntegratedUI: false,
+        },
+        true,
+      ),
     ).toBe(true)
 
     expect(
-      isDarkSystemTrayTheme({
-        shouldUseDarkColors: true,
-        shouldUseDarkColorsForSystemIntegratedUI: false,
-      }),
+      isDarkSystemTrayTheme(
+        {
+          shouldUseDarkColors: true,
+          shouldUseDarkColorsForSystemIntegratedUI: true,
+        },
+        false,
+      ),
     ).toBe(false)
+
+    expect(
+      isDarkSystemTrayTheme(
+        {
+          shouldUseDarkColors: false,
+          shouldUseDarkColorsForSystemIntegratedUI: true,
+        },
+        null,
+      ),
+    ).toBe(true)
   })
 
   it('tints tray bitmap using premultiplied BGRA channels', () => {
