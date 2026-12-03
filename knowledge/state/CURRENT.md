@@ -1,8 +1,8 @@
 # Current Project State
 
-- Updated: 2026-12-03
+- Updated: 2026-12-04
 - Source frontier: Desktop shell migrated from Tauri 2 to Electron (`electron-vite` + `electron-builder` + `electron-updater`), with both Windows Rust Host (`hosts/windows`) and macOS Swift ScreenCaptureKit Host (`hosts/macos`, now including window snapping, 8-way selection adjustment, and native inline annotation) integrated over the shared v5/v6 JSONL protocol.
-- Public release: [v0.13.1](https://github.com/sousouliao/lumiere/releases/tag/v0.13.1) (Windows x64 Electron NSIS build; commit `5fdffab`, verified via release run `47141545787`).
+- Public release: [v0.13.2](https://github.com/sousouliao/lumiere/releases/tag/v0.13.2) (Windows x64 Electron NSIS build; commit `1238407`, verified via release run `47150037346`).
 
 ## Product
 
@@ -27,12 +27,12 @@ On macOS (arm64, macOS 27.2, Swift 6.4):
 - `pnpm package:mac`: produced `artifacts/release/Lumiere-0.8.0-arm64.dmg` and `Lumiere.app` with `Contents/Resources/bin/LumiereMacHost` and `Contents/Resources/icons/mac/` verified
 - `cargo test -p lumiere-capture-contract -- --skip current_windows_requests_conform`: **8/8 passed**
 
-On Windows (x64, Rust 1.96.0 + GitHub Actions `release.yml` run `47141545787`):
+On Windows (x64, Rust 1.96.0 + GitHub Actions `release.yml` run `47150037346`):
 - `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, `cargo build --locked --release -p lumiere-windows-host`, `node scripts/verify-rust-protocol.mjs`: **passed**
-- `pnpm package:windows`: produced `Lumiere-Setup-0.13.1-x64.exe` and `latest.yml`, published to [v0.13.1](https://github.com/sousouliao/lumiere/releases/tag/v0.13.1) with verified `SHA256SUMS` (`cc95c5178e7303ebaae1f617d0247a1bed9018662cf3cede3be96076bee2f0d6`)
+- `pnpm package:windows`: produced `Lumiere-Setup-0.13.2-x64.exe` and `latest.yml`, published to [v0.13.2](https://github.com/sousouliao/lumiere/releases/tag/v0.13.2) with verified `SHA256SUMS` (`21bdca8182a63cf2b231ea787dc14554a38178edbcc679fc8102e4fa331e38e1`)
 - Live Windows capture/tray/autostart/updater runtime acceptance remains for physical Windows validation.
 
 ## Next action
 
 - **macOS**: Pull `main`, run `swift test --package-path hosts/macos` and `pnpm package:mac`, then verify window snapping, 8-way selection adjustment, inline annotation tools, and HDR/Retina export.
-- **Windows**: Update to or install `Lumiere-Setup-0.13.1-x64.exe` and verify taskbar-theme tray icon rendering, tray popup, global shortcuts, Display/Region HDR capture, launch at login, and `electron-updater`.
+- **Windows**: Update to or install `Lumiere-Setup-0.13.2-x64.exe` and verify crisp 4K NSIS setup, non-system default install path, taskbar-theme tray icon rendering, tray popup, global shortcuts, Display/Region HDR capture, launch at login, and `electron-updater`.
