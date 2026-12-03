@@ -13,6 +13,15 @@ interface LiquidGlassOptions {
   tintAlpha?: number
 }
 
+// Dark warm-charcoal tint matching Lumiere's darkroom palette (#141312 at 72% alpha).
+const MACOS_LIQUID_GLASS_OPTIONS: Readonly<Required<LiquidGlassOptions>> = {
+  cornerRadius: 16,
+  tintRed: 20 / 255,
+  tintGreen: 19 / 255,
+  tintBlue: 18 / 255,
+  tintAlpha: 0.72,
+}
+
 interface LiquidGlassNativeModule {
   applyLiquidGlass: (windowHandle: Buffer, options?: LiquidGlassOptions) => string
 }
@@ -64,13 +73,7 @@ export function applyMacosWindowGlass(win: BrowserWindow): MacosGlassMode {
   const addon = loadLiquidGlassAddon()
   if (addon) {
     try {
-      const mode = addon.applyLiquidGlass(win.getNativeWindowHandle(), {
-        cornerRadius: 14,
-        tintRed: 31 / 255,
-        tintGreen: 29 / 255,
-        tintBlue: 27 / 255,
-        tintAlpha: 0.36,
-      })
+      const mode = addon.applyLiquidGlass(win.getNativeWindowHandle(), MACOS_LIQUID_GLASS_OPTIONS)
       if (mode === 'liquid-glass') {
         return 'liquid-glass'
       }

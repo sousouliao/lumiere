@@ -430,7 +430,7 @@ function ApplicationSurface(): React.JSX.Element {
             <span>Capture</span>
           </button>
 
-          <div className="sidebar-divider" role="separator" />
+          <div className="sidebar-spacer" aria-hidden="true" />
 
           <button
             type="button"
@@ -635,13 +635,13 @@ function CaptureStage({
           disabled={capturingMode !== null}
         />
       ) : (
-        <div className="capture-cards">
+        <div className="capture-group">
           <Button
-            variant="secondary"
+            variant="ghost"
             size="lg"
-            pressScale={0.985}
+            pressScale={1}
             hoverScale={1}
-            className="capture-card capture-card--region"
+            className="capture-row"
             disabled={captureBlocked || !supportsRegionCapture || capturingMode !== null}
             onClick={onCaptureRegion}
             onFocus={() => {
@@ -657,28 +657,23 @@ function CaptureStage({
               onInteractionHint(null)
             }}
           >
-            <span className="capture-card-top">
-              <Scan aria-hidden="true" size={20} strokeWidth={1.6} />
-              {capturingMode === 'region' ? (
-                <span className="capture-pulse" aria-hidden="true" />
-              ) : null}
+            <Scan aria-hidden="true" size={16} strokeWidth={1.65} className="capture-row-icon" />
+            <span className="capture-row-title">
+              {capturingMode === 'region' ? 'Capturing region…' : 'Capture region'}
             </span>
-            <span className="capture-card-bottom">
-              <span className="capture-card-label">
-                {capturingMode === 'region' ? 'Capturing…' : 'Capture region'}
-              </span>
-              {regionShortcutLabel ? (
-                <kbd className="capture-card-kbd">{regionShortcutLabel}</kbd>
-              ) : null}
-            </span>
+            {capturingMode === 'region' ? (
+              <span className="capture-pulse" aria-hidden="true" />
+            ) : regionShortcutLabel ? (
+              <kbd className="capture-row-kbd">{regionShortcutLabel}</kbd>
+            ) : null}
           </Button>
 
           <Button
-            variant="secondary"
+            variant="ghost"
             size="lg"
-            pressScale={0.985}
+            pressScale={1}
             hoverScale={1}
-            className="capture-card"
+            className="capture-row"
             disabled={captureBlocked || !supportsDisplayCapture || capturingMode !== null}
             onClick={onCaptureDisplay}
             onFocus={() => {
@@ -694,20 +689,15 @@ function CaptureStage({
               onInteractionHint(null)
             }}
           >
-            <span className="capture-card-top">
-              <Monitor aria-hidden="true" size={20} strokeWidth={1.6} />
-              {capturingMode === 'display' ? (
-                <span className="capture-pulse" aria-hidden="true" />
-              ) : null}
+            <Monitor aria-hidden="true" size={16} strokeWidth={1.65} className="capture-row-icon" />
+            <span className="capture-row-title">
+              {capturingMode === 'display' ? 'Capturing display…' : 'Capture display'}
             </span>
-            <span className="capture-card-bottom">
-              <span className="capture-card-label">
-                {capturingMode === 'display' ? 'Capturing…' : 'Capture display'}
-              </span>
-              {displayShortcutLabel ? (
-                <kbd className="capture-card-kbd">{displayShortcutLabel}</kbd>
-              ) : null}
-            </span>
+            {capturingMode === 'display' ? (
+              <span className="capture-pulse" aria-hidden="true" />
+            ) : displayShortcutLabel ? (
+              <kbd className="capture-row-kbd">{displayShortcutLabel}</kbd>
+            ) : null}
           </Button>
         </div>
       )}
@@ -719,10 +709,7 @@ function CaptureStage({
         onClick={onOpenOutput}
       >
         <span className="output-summary-copy">
-          <span className="output-summary-header">
-            <span className="output-label">Output</span>
-            <span className="output-value">{snapshot?.output.label ?? 'Clipboard and folder'}</span>
-          </span>
+          <span className="output-value">{snapshot?.output.label ?? 'Clipboard and folder'}</span>
           <span className="output-location">
             {snapshot?.output.location ?? '~/Pictures/Lumiere'}
           </span>

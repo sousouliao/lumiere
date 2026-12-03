@@ -4,10 +4,8 @@ import { pathToFileURL } from 'node:url'
 import { IPC_EVENT } from '../../shared/ipc-channels'
 import { applyMacosWindowGlass } from './macos-glass'
 
-const WINDOW_WIDTH = 568
-const WINDOW_HEIGHT = 380
-const MIN_WIDTH = 520
-const MIN_HEIGHT = 360
+const WINDOW_WIDTH = 600
+const WINDOW_HEIGHT = 384
 const BACKGROUND_COLOR = '#1f1d1b'
 const CAPTURE_HIDE_SETTLE_MS = 60
 const PACKAGED_ENTRY_PATH = join(import.meta.dirname, '../renderer/index.html')
@@ -83,8 +81,9 @@ export class MainWindowManager {
     const win = new BrowserWindow({
       width: WINDOW_WIDTH,
       height: WINDOW_HEIGHT,
-      minWidth: MIN_WIDTH,
-      minHeight: MIN_HEIGHT,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
       title: 'Lumiere',
       show: false,
       transparent: isMac,
@@ -94,7 +93,7 @@ export class MainWindowManager {
       titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
       ...(isMac
         ? {
-            trafficLightPosition: { x: 18, y: 18 },
+            trafficLightPosition: { x: 16, y: 16 },
           }
         : {}),
       ...(process.platform === 'win32'

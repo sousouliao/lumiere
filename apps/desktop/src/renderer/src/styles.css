@@ -260,7 +260,7 @@ button {
 .app-shell {
   display: grid;
   height: 100vh;
-  grid-template-columns: 164px minmax(0, 1fr);
+  grid-template-columns: 176px minmax(0, 1fr);
   overflow: hidden;
   user-select: none;
 }
@@ -274,18 +274,19 @@ button {
   background: var(--surface-window);
 }
 
-/* Left Sidebar (macOS Liquid Glass / Windows Deep Charcoal) */
+/* Left Sidebar (macOS Dark Translucent Glass / Windows Deep Charcoal) */
 
 .app-sidebar {
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  padding: 0 10px 10px;
+  padding: 0 12px 12px;
+  border-right: 1px solid color-mix(in srgb, var(--Lumiere-Dark-canvas) 48%, transparent);
 }
 
 .app-shell--macos .app-sidebar {
-  background: transparent;
+  background: color-mix(in srgb, var(--surface-sidebar) 44%, transparent);
 }
 
 .app-shell--windows .app-sidebar {
@@ -296,14 +297,14 @@ button {
 .sidebar-drag-spacer {
   display: flex;
   flex-shrink: 0;
-  height: 46px;
+  height: 48px;
   align-items: center;
   padding: 0 6px;
   -webkit-app-region: drag;
 }
 
 .app-shell--windows .sidebar-drag-spacer {
-  height: 42px;
+  height: 44px;
 }
 
 .sidebar-brand {
@@ -317,31 +318,24 @@ button {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
-  padding-top: 2px;
+  gap: 3px;
+  padding-top: 4px;
 }
 
-.sidebar-divider {
-  height: 1px;
-  margin: 8px 6px;
-  background: rgb(255 250 244 / 8%);
-}
-
-.app-shell--windows .sidebar-divider {
-  background: var(--border-subtle);
+.sidebar-spacer {
+  height: 12px;
 }
 
 .sidebar-item {
-  position: relative;
   display: flex;
   width: 100%;
   height: 32px;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
-  color: var(--text-secondary);
+  border-radius: 7px;
+  color: color-mix(in srgb, var(--text-primary) 72%, transparent);
   background: transparent;
   font-size: var(--Lumiere-Dark-fontSizeBody);
   font-weight: 500;
@@ -349,15 +343,14 @@ button {
   cursor: pointer;
   -webkit-app-region: no-drag;
   transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    box-shadow 140ms ease;
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .sidebar-item svg {
   flex-shrink: 0;
-  opacity: 0.78;
-  transition: opacity 140ms ease;
+  opacity: 0.72;
+  transition: opacity 120ms ease;
 }
 
 .sidebar-item:hover {
@@ -366,33 +359,21 @@ button {
 }
 
 .sidebar-item:hover svg {
-  opacity: 1;
+  opacity: 0.95;
 }
 
 .sidebar-item[aria-current='page'] {
   color: var(--text-primary);
   background: rgb(255 250 244 / 11%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%);
-}
-
-.app-shell--windows .sidebar-item[aria-current='page'] {
-  background: var(--surface-raised);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
-}
-
-.sidebar-item[aria-current='page']::before {
-  content: '';
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: 0;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent-base);
+  font-weight: 560;
 }
 
 .sidebar-item[aria-current='page'] svg {
   opacity: 1;
+}
+
+.app-shell--windows .sidebar-item[aria-current='page'] {
+  background: var(--surface-raised);
 }
 
 .sidebar-item:focus-visible {
@@ -408,13 +389,13 @@ button {
   display: flex;
   width: 100%;
   min-width: 0;
-  height: 28px;
+  height: 26px;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   padding: 0 8px;
   border: 0;
-  border-radius: 7px;
-  color: var(--text-tertiary);
+  border-radius: 6px;
+  color: color-mix(in srgb, var(--text-secondary) 82%, transparent);
   background: transparent;
   font-size: var(--Lumiere-Dark-fontSizeCaption);
   font-weight: 500;
@@ -425,8 +406,8 @@ button {
   cursor: pointer;
   -webkit-app-region: no-drag;
   transition:
-    background-color 140ms ease,
-    color 140ms ease;
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .sidebar-status--interactive:hover {
@@ -466,7 +447,7 @@ button {
   background: var(--accent-base);
 }
 
-/* Right Darkroom Stage */
+/* Right Darkroom Stage — flush to window edges like native macOS Settings */
 
 .app-stage {
   display: flex;
@@ -477,23 +458,20 @@ button {
 }
 
 .app-shell--macos .app-stage {
-  margin: 8px 8px 8px 0;
-  border: 1px solid rgb(255 250 244 / 7%);
-  border-radius: 10px;
-  box-shadow: 0 1px 0 rgb(255 255 255 / 4%) inset;
+  box-shadow: inset 1px 0 0 rgb(255 250 244 / 5%);
 }
 
 .stage-header {
   display: flex;
   flex-shrink: 0;
-  height: 44px;
+  height: 48px;
   align-items: center;
-  padding: 0 18px;
+  padding: 4px 24px 0;
   -webkit-app-region: drag;
 }
 
 .app-shell--windows .stage-header {
-  height: 42px;
+  height: 44px;
   padding-right: 140px;
 }
 
@@ -513,96 +491,105 @@ button {
   flex: 1;
   flex-direction: column;
   overflow-y: auto;
-  padding: 2px 18px 16px;
+  padding: 6px 24px 22px;
 }
 
-/* Capture Stage */
+/* Capture Stage — Clean Unified Rows, Zero Nested Boxes */
 
 .capture-stage {
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
-}
-
-.capture-cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.capture-card {
-  display: flex;
-  height: 126px;
-  width: 100%;
-  flex-direction: column;
-  align-items: stretch;
   justify-content: space-between;
-  padding: 14px;
+  gap: 14px;
+}
+
+.capture-group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--Lumiere-Dark-radiusCard);
-  color: var(--text-primary);
   background: var(--surface-group);
+}
+
+.capture-row {
+  display: grid;
+  height: 62px;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-primary);
+  background: transparent;
   box-shadow: none;
   text-align: left;
   cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
+  transition: background-color 120ms ease;
 }
 
-.capture-card:hover:not(:disabled) {
-  border-color: var(--border-default);
-  background: color-mix(in srgb, var(--surface-hover) 72%, var(--surface-group));
+.capture-row + .capture-row {
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
 }
 
-.capture-card:focus-visible {
+.capture-row:first-child {
+  border-top-left-radius: calc(var(--Lumiere-Dark-radiusCard) - 1px);
+  border-top-right-radius: calc(var(--Lumiere-Dark-radiusCard) - 1px);
+}
+
+.capture-row:last-child {
+  border-bottom-right-radius: calc(var(--Lumiere-Dark-radiusCard) - 1px);
+  border-bottom-left-radius: calc(var(--Lumiere-Dark-radiusCard) - 1px);
+}
+
+.capture-row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-hover) 62%, transparent);
+}
+
+.capture-row:active:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-hover) 88%, transparent);
+}
+
+.capture-row:focus-visible {
   outline: 2px solid var(--accent-base);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
-.capture-card:disabled {
+.capture-row:disabled {
   color: var(--text-disabled);
-  background: color-mix(in srgb, var(--surface-group) 70%, var(--surface-window));
-  cursor: not-allowed;
   opacity: 1;
 }
 
-.capture-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--text-secondary);
+.capture-row:disabled .capture-row-icon,
+.capture-row:disabled .capture-row-kbd {
+  color: inherit;
 }
 
-.capture-card:hover:not(:disabled) .capture-card-top {
+.capture-row-icon {
+  color: var(--text-secondary);
+  transition: color 120ms ease;
+}
+
+.capture-row:hover:not(:disabled) .capture-row-icon {
   color: var(--text-primary);
 }
 
-.capture-card-bottom {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.capture-card-label {
+.capture-row-title {
   color: inherit;
   font-size: var(--Lumiere-Dark-fontSizeBody);
-  font-weight: 560;
+  font-weight: 540;
   line-height: 1.25;
 }
 
-.capture-card-kbd {
+.capture-row-kbd {
   flex-shrink: 0;
-  padding: 3px 6px;
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  color: var(--text-secondary);
-  background: var(--surface-window);
+  color: var(--text-tertiary);
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: var(--Lumiere-Dark-fontSizeCaption);
+  font-size: var(--Lumiere-Dark-fontSizeMeta);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -616,12 +603,12 @@ button {
 }
 
 .output-summary-card {
-  display: flex;
+  display: grid;
   width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 14px;
+  padding: 13px 16px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--Lumiere-Dark-radiusCard);
   color: var(--text-primary);
@@ -629,8 +616,8 @@ button {
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
 .output-summary-card:hover {
@@ -646,31 +633,21 @@ button {
 .output-summary-copy {
   display: grid;
   min-width: 0;
-  gap: 4px;
-}
-
-.output-summary-header {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.output-label {
-  color: var(--text-tertiary);
-  font-size: var(--Lumiere-Dark-fontSizeCaption);
-  font-weight: 550;
+  gap: 2px;
 }
 
 .output-value {
   color: var(--text-primary);
   font-size: var(--Lumiere-Dark-fontSizeBody);
-  font-weight: 540;
+  font-weight: 520;
+  line-height: 1.25;
 }
 
 .output-location {
   overflow: hidden;
   color: var(--text-tertiary);
-  font-size: var(--Lumiere-Dark-fontSizeMeta);
+  font-size: var(--Lumiere-Dark-fontSizeCaption);
+  line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -679,8 +656,8 @@ button {
   flex-shrink: 0;
   color: var(--text-tertiary);
   transition:
-    transform 140ms ease,
-    color 140ms ease;
+    transform 120ms ease,
+    color 120ms ease;
 }
 
 .output-summary-card:hover .output-chevron {
@@ -821,14 +798,14 @@ button {
 .settings-groups {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 .settings-group {
   border: 1px solid var(--border-subtle);
   border-radius: var(--Lumiere-Dark-radiusCard);
   background: var(--surface-group);
-  padding: 0 14px;
+  padding: 0 16px;
 }
 
 .settings-group > .settings-row + .settings-row,
@@ -840,7 +817,7 @@ button {
 
 .settings-row {
   display: grid;
-  min-height: 44px;
+  min-height: 46px;
   padding: 8px 0;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -1106,7 +1083,8 @@ button {
   .sidebar-item,
   .sidebar-item svg,
   .sidebar-status--interactive,
-  .capture-card,
+  .capture-row,
+  .capture-row-icon,
   .output-summary-card,
   .output-chevron,
   .settings-control-trigger,
