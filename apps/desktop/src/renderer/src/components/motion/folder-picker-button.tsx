@@ -1,6 +1,7 @@
 'use client'
 
-import { forwardRef, type SVGProps } from 'react'
+import { ChevronRight } from 'lucide-react'
+import { forwardRef } from 'react'
 import { Button, type ButtonProps } from '@/components/motion/button/base'
 import { cn } from '@/lib/utils'
 
@@ -28,7 +29,12 @@ export const FolderPickerButton = forwardRef<HTMLButtonElement, FolderPickerButt
         {...props}
       >
         <span className="min-w-0 flex-1 truncate text-left">{displayPath}</span>
-        <ChevronRightIcon className="shrink-0 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+        <ChevronRight
+          aria-hidden="true"
+          size={14}
+          strokeWidth={1.6}
+          className="shrink-0 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
+        />
       </Button>
     )
   },
@@ -41,21 +47,4 @@ function compactFolderPath(path: string): string {
   if (segments.length <= 2) return path
 
   return `…${separator}${segments.slice(-2).join(separator)}`
-}
-
-function ChevronRightIcon(props: SVGProps<SVGSVGElement>): React.JSX.Element {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.6"
-      aria-hidden="true"
-      {...props}
-    >
-      <path d="m9 18 6-6-6-6" />
-    </svg>
-  )
 }

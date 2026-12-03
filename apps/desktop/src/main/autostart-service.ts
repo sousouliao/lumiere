@@ -3,6 +3,10 @@ import type { AutostartSnapshot } from '../shared/autostart-command'
 
 const TRAY_LAUNCH_ARGS = ['--tray']
 
+function platformLabel(): string {
+  return process.platform === 'darwin' ? 'macOS' : 'Windows'
+}
+
 export class AutostartService {
   public getSnapshot(): AutostartSnapshot {
     if (!app.isPackaged) {
@@ -10,11 +14,17 @@ export class AutostartService {
     }
     try {
       const settings = app.getLoginItemSettings({ args: TRAY_LAUNCH_ARGS })
-      return { status: settings.openAtLogin ? 'enabled' : 'disabled' }
+      if (!settings.openAtLogin) {
+        return { status: 'disabled' }
+      }
+      if (process.platform === 'win32' && !settings.executableWillLaunchAtLogin) {
+        return { status: 'blocked' }
+      }
+      return { status: 'enabled' }
     } catch {
       return {
         status: 'unavailable',
-        message: 'Unable to read Windows login startup registration.',
+        message: `Unable to read ${platformLabel()} login startup registration.`,
       }
     }
   }
@@ -35,7 +45,7 @@ export class AutostartService {
     } catch {
       return {
         status: 'unavailable',
-        message: 'Unable to update Windows login startup registration.',
+        message: `Unable to update ${platformLabel()} login startup registration.`,
       }
     }
   }

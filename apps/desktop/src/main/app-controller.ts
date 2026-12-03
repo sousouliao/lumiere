@@ -214,6 +214,15 @@ export class AppController {
   }
 
   public async recoverCapture(id: number, action: CaptureRecoveryAction): Promise<void> {
+    if (action === 'open-screen-recording-settings') {
+      if (this.deps.platform === 'macos') {
+        await this.deps.host.requestScreenCapturePermission?.().catch(() => undefined)
+        await shell.openExternal(
+          'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+        )
+      }
+      return
+    }
     const completion = this.lastCompletion
     if (this.activeMode !== null || completion?.id !== id) {
       throw new Error('Capture recovery is no longer current')
@@ -224,14 +233,6 @@ export class AppController {
         return
       case 'open-settings':
         this.showMainWindow('settings')
-        return
-      case 'open-screen-recording-settings':
-        if (this.deps.platform === 'macos') {
-          await this.deps.host.requestScreenCapturePermission?.().catch(() => undefined)
-          await shell.openExternal(
-            'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
-          )
-        }
         return
       case 'choose-folder':
         await this.chooseSaveDirectory()

@@ -142,11 +142,12 @@ if (!singleInstance) {
       },
       prepareForInstall: () => appController.prepareForUpdateInstall(),
       resumeAfterInstallFailure: () => {
+        isExiting = false
         appController.resumeAfterUpdateFailure()
       },
       finishInstallExit: () => {
         isExiting = true
-        notifications.shutdown()
+        notifications.clear()
       },
     })
 
@@ -157,7 +158,9 @@ if (!singleInstance) {
 
     controller = appController
 
-    const startInTray = process.argv.includes('--tray')
+    const startInTray =
+      process.argv.includes('--tray') ||
+      (PLATFORM === 'macos' && app.getLoginItemSettings().wasOpenedAtLogin)
     if (!startInTray) {
       appController.showMainWindow('capture')
     }

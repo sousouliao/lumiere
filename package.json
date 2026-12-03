@@ -14,6 +14,7 @@
     "format:check": "prettier --check .",
     "icons:generate": "node ./scripts/generate-icons.mjs",
     "icons:check": "node ./scripts/check-icons.mjs",
+    "install:mac": "node ./scripts/install-mac.mjs",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "package:mac": "pnpm --filter @lumiere/desktop package:mac",

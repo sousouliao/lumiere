@@ -248,17 +248,31 @@ export class JsonlHostClient implements CaptureHostTransport {
         resolve()
         return
       }
+      let settled = false
+      const done = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(killTimer)
+        clearTimeout(forceTimer)
+        resolve()
+      }
+      const forceTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // Ignore kill errors on exited process.
+        }
+        done()
+      }, 14_000)
       const killTimer = setTimeout(() => {
         try {
           child.kill()
         } catch {
-          // Ignore kill errors on exited process.
+          done()
         }
       }, 12_000)
-      child.once('exit', () => {
-        clearTimeout(killTimer)
-        resolve()
-      })
+      child.once('exit', done)
+      child.once('error', done)
     })
   }
 
@@ -283,6 +297,9 @@ export class JsonlHostClient implements CaptureHostTransport {
 
     child.once('error', (error) => {
       this.alive = false
+      if (this.child === child) this.child = null
+      this.reader?.close()
+      this.reader = null
       this.failAllPending(error.message)
     })
 

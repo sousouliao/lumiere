@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { SettingsView, type UpdateViewState } from './SettingsView'
 import type { AutostartSnapshot } from '../../shared/autostart-command'
+import type { LumierePlatform } from '../../shared/platform-contract'
+import { SettingsView, type UpdateViewState } from './SettingsView'
 
 const autostartProps = {
   autostart: null,
@@ -13,7 +14,7 @@ const autostartProps = {
 }
 
 function renderSystemSettings(
-  platform: 'windows',
+  platform: LumierePlatform,
   updateState: UpdateViewState,
   autostart: AutostartSnapshot | null = null,
   saving = false,
@@ -25,7 +26,7 @@ function renderSystemSettings(
       autostart={autostart}
       autostartSaving={saving}
       autostartError={error}
-      initialSection="system"
+      section="system"
       snapshot={null}
       surfaceSnapshot={null}
       platform={platform}
@@ -33,7 +34,6 @@ function renderSystemSettings(
       savingShortcut={null}
       error={null}
       updateState={updateState}
-      onDone={() => undefined}
       onOutputDeliveryChange={() => undefined}
       onChooseSaveDirectory={() => undefined}
       onAfterCaptureBehaviorChange={() => undefined}
@@ -76,6 +76,15 @@ describe('SettingsView', () => {
     },
   )
 
+  it('uses menu bar wording on macOS for launch at login', () => {
+    const markup = renderSystemSettings(
+      'macos',
+      { status: 'idle', currentVersion: '0.12.0' },
+      { status: 'enabled' },
+    )
+    expect(markup).toContain('Start in the menu bar')
+  })
+
   it('disables login registration while saving and reports a failure separately', () => {
     const markup = renderSystemSettings(
       'windows',
@@ -100,7 +109,7 @@ describe('SettingsView', () => {
     const markup = renderToStaticMarkup(
       <SettingsView
         {...autostartProps}
-        initialSection="capture"
+        section="workflow"
         snapshot={
           loading
             ? null
@@ -123,7 +132,6 @@ describe('SettingsView', () => {
         savingShortcut={null}
         error={null}
         updateState={{ status: 'idle', currentVersion: '0.8.0' }}
-        onDone={() => undefined}
         onOutputDeliveryChange={() => undefined}
         onChooseSaveDirectory={() => undefined}
         onAfterCaptureBehaviorChange={() => undefined}
@@ -141,10 +149,72 @@ describe('SettingsView', () => {
     expect(control?.includes('disabled=""')).toBe(saving || loading)
   })
 
-  it('renders accessible Windows settings controls', () => {
+  it('formats shortcuts with native macOS symbols on macOS and Super on Windows', () => {
+    const baseSnapshot = {
+      outputDelivery: 'both' as const,
+      availableOutputDeliveries: ['clipboard', 'folder', 'both'] as const,
+      saveDirectory: '~/Pictures/Lumiere',
+      captureShortcuts: {
+        region: { accelerator: 'Command+1', status: 'registered' as const },
+        display: { accelerator: null, status: 'unconfigured' as const },
+      },
+      afterCaptureBehavior: 'do-nothing' as const,
+      hdrStatusReminders: true,
+      hideMainWindowDuringCapture: true,
+    }
+    const macMarkup = renderToStaticMarkup(
+      <SettingsView
+        {...autostartProps}
+        section="workflow"
+        snapshot={baseSnapshot}
+        surfaceSnapshot={null}
+        platform="macos"
+        isSaving={false}
+        savingShortcut={null}
+        error={null}
+        updateState={{ status: 'idle', currentVersion: '0.12.0' }}
+        onOutputDeliveryChange={() => undefined}
+        onChooseSaveDirectory={() => undefined}
+        onAfterCaptureBehaviorChange={() => undefined}
+        onHideMainWindowDuringCaptureChange={() => undefined}
+        onHdrStatusRemindersChange={() => undefined}
+        onShortcutChange={() => Promise.resolve()}
+        onShortcutRecordingChange={() => Promise.resolve()}
+        onCheckForUpdates={() => undefined}
+      />,
+    )
+    expect(macMarkup).toContain('>⌘1<')
+    expect(macMarkup).not.toContain('Super+1')
+
+    const winMarkup = renderToStaticMarkup(
+      <SettingsView
+        {...autostartProps}
+        section="workflow"
+        snapshot={baseSnapshot}
+        surfaceSnapshot={null}
+        platform="windows"
+        isSaving={false}
+        savingShortcut={null}
+        error={null}
+        updateState={{ status: 'idle', currentVersion: '0.12.0' }}
+        onOutputDeliveryChange={() => undefined}
+        onChooseSaveDirectory={() => undefined}
+        onAfterCaptureBehaviorChange={() => undefined}
+        onHideMainWindowDuringCaptureChange={() => undefined}
+        onHdrStatusRemindersChange={() => undefined}
+        onShortcutChange={() => Promise.resolve()}
+        onShortcutRecordingChange={() => Promise.resolve()}
+        onCheckForUpdates={() => undefined}
+      />,
+    )
+    expect(winMarkup).toContain('>Super+1<')
+  })
+
+  it('renders accessible output settings controls without legacy back navigation', () => {
     const markup = renderToStaticMarkup(
       <SettingsView
         {...autostartProps}
+        section="output"
         snapshot={{
           outputDelivery: 'clipboard',
           availableOutputDeliveries: ['clipboard'],
@@ -173,7 +243,6 @@ describe('SettingsView', () => {
         savingShortcut={null}
         error={null}
         updateState={{ status: 'idle', currentVersion: '0.2.0' }}
-        onDone={() => undefined}
         onOutputDeliveryChange={() => undefined}
         onChooseSaveDirectory={() => undefined}
         onAfterCaptureBehaviorChange={() => undefined}
@@ -185,8 +254,7 @@ describe('SettingsView', () => {
       />,
     )
 
-    expect(markup).toContain('aria-label="Back to capture"')
-    expect(markup).toContain('title="Back to capture"')
+    expect(markup).not.toContain('aria-label="Back to capture"')
     expect(markup).toContain('Default destination')
     expect(markup).toContain('aria-haspopup="listbox"')
     expect(markup).toContain('Clipboard and folder')
@@ -203,15 +271,13 @@ describe('SettingsView', () => {
       expect(option).toContain('disabled=""')
     }
     expect(markup).not.toContain('<select')
-    expect(markup).toContain('aria-label="Output settings" aria-pressed="true"')
-    expect(markup).toContain('aria-label="Capture settings" aria-pressed="false"')
     expect(markup).toContain('Save folder')
     expect(markup).toContain(
       'aria-label="Choose save folder. Current folder: /Users/example/Pictures/Screenshots"',
     )
     expect(markup).toContain('/Users/example/Pictures/Screenshots')
     expect(markup).toContain('…/Pictures/Screenshots')
-    expect(markup).toContain('m9 18 6-6-6-6')
+    expect(markup).toContain('lucide-chevron-right')
     expect(markup).toContain('File naming')
     expect(markup).toContain('Lumiere-2026-08-25-162345.png')
   })

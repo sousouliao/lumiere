@@ -40,6 +40,8 @@ mac:
   extraResources:
     - from: ../../hosts/macos/.build/release/LumiereMacHost
       to: bin/LumiereMacHost
+    - from: native/macos/build/lumiere_liquid_glass.node
+      to: native/lumiere_liquid_glass.node
     - from: resources/icons/mac
       to: icons/mac
 publish:

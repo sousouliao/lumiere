@@ -88,7 +88,7 @@ export class UpdaterService {
       try {
         const result = await autoUpdater.checkForUpdates()
         const nextVersion = result?.updateInfo.version
-        if (nextVersion && nextVersion !== this.options.currentVersion) {
+        if (result?.isUpdateAvailable && nextVersion) {
           this.availableVersion = nextVersion
           this.setState({ status: 'available', availableVersion: nextVersion })
           return {
@@ -177,6 +177,8 @@ export class UpdaterService {
       this.options.finishInstallExit()
       autoUpdater.quitAndInstall(false, true)
     } catch (error) {
+      this.disposed = false
+      this.startSchedule()
       this.options.resumeAfterInstallFailure()
       const message =
         error instanceof Error ? error.message : 'Unable to launch the update installer.'

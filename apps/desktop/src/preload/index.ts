@@ -7,11 +7,13 @@ import type { ShortcutUpdate } from '../shared/shortcut-command'
 import type { SnapshotSubscription } from '../shared/snapshot-command'
 import type { LumiereTrayApi, TrayMenuAction } from '../shared/tray-command'
 
-// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- T constrains the IPC payload passed to callback.
-function subscribe<T>(channel: string, callback: (value: T) => void): SnapshotSubscription {
+function listen(
+  channel: string,
+  handler: (_event: IpcRendererEvent, payload: unknown) => void,
+): SnapshotSubscription {
   let stopped = false
-  const listener = (_event: IpcRendererEvent, payload: T): void => {
-    if (!stopped) callback(payload)
+  const listener = (event: IpcRendererEvent, payload: unknown): void => {
+    if (!stopped) handler(event, payload)
   }
   ipcRenderer.on(channel, listener)
   return (): void => {
@@ -21,17 +23,17 @@ function subscribe<T>(channel: string, callback: (value: T) => void): SnapshotSu
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- T constrains the IPC payload passed to callback.
+function subscribe<T>(channel: string, callback: (value: T) => void): SnapshotSubscription {
+  return listen(channel, (_event, payload) => {
+    callback(payload as T)
+  })
+}
+
 function subscribeVoid(channel: string, callback: () => void): SnapshotSubscription {
-  let stopped = false
-  const listener = (): void => {
-    if (!stopped) callback()
-  }
-  ipcRenderer.on(channel, listener)
-  return (): void => {
-    if (stopped) return
-    stopped = true
-    ipcRenderer.removeListener(channel, listener)
-  }
+  return listen(channel, () => {
+    callback()
+  })
 }
 
 export const lumierePlatform: LumiereRendererApi = {

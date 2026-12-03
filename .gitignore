@@ -5,6 +5,7 @@ bin/
 obj/
 out/
 artifacts/
+apps/desktop/native/macos/build/
 TestResults/
 node_modules/
 coverage/
