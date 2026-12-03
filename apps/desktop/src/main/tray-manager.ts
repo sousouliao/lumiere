@@ -9,6 +9,27 @@ import {
 } from 'electron'
 import type { TrayMenuAction, TrayMenuSnapshot } from '../shared/tray-command'
 
+export function isDarkSystemTrayTheme(
+  theme: Pick<
+    typeof nativeTheme,
+    'shouldUseDarkColors' | 'shouldUseDarkColorsForSystemIntegratedUI'
+  > = nativeTheme,
+): boolean {
+  return theme.shouldUseDarkColorsForSystemIntegratedUI
+}
+
+export function tintTrayBitmap(sourceBitmap: Buffer, darkTheme: boolean): Buffer {
+  const bitmap = Buffer.from(sourceBitmap)
+  const [r, g, b] = darkTheme ? [255, 255, 255] : [31, 29, 27]
+  for (let i = 0; i + 3 < bitmap.length; i += 4) {
+    const alpha = bitmap[i + 3] ?? 0
+    bitmap[i] = Math.round((b * alpha) / 255)
+    bitmap[i + 1] = Math.round((g * alpha) / 255)
+    bitmap[i + 2] = Math.round((r * alpha) / 255)
+  }
+  return bitmap
+}
+
 function loadTrayIcon(iconPath: string, darkTheme: boolean): NativeImage {
   const source = nativeImage.createFromPath(iconPath)
   if (source.isEmpty()) return source
@@ -19,13 +40,7 @@ function loadTrayIcon(iconPath: string, darkTheme: boolean): NativeImage {
   }
 
   const size = source.getSize()
-  const bitmap = Buffer.from(source.toBitmap())
-  const [r, g, b] = darkTheme ? [255, 255, 255] : [31, 29, 27]
-  for (let i = 0; i + 3 < bitmap.length; i += 4) {
-    bitmap[i] = b
-    bitmap[i + 1] = g
-    bitmap[i + 2] = r
-  }
+  const bitmap = tintTrayBitmap(source.toBitmap(), darkTheme)
   return nativeImage.createFromBitmap(bitmap, size)
 }
 
@@ -37,6 +52,7 @@ export interface TrayManagerOptions {
 
 export class TrayManager {
   private tray: Tray | null = null
+  private lastDarkTheme: boolean | null = null
   private readonly options: TrayManagerOptions
   private readonly onThemeUpdated: () => void
 
@@ -49,7 +65,9 @@ export class TrayManager {
 
   public init(): void {
     if (this.tray) return
-    const icon = loadTrayIcon(this.options.iconPath, nativeTheme.shouldUseDarkColors)
+    const darkTheme = isDarkSystemTrayTheme()
+    this.lastDarkTheme = darkTheme
+    const icon = loadTrayIcon(this.options.iconPath, darkTheme)
     const tray = new Tray(icon)
     tray.setToolTip('Lumiere')
 
@@ -122,10 +140,14 @@ export class TrayManager {
     nativeTheme.removeListener('updated', this.onThemeUpdated)
     this.tray?.destroy()
     this.tray = null
+    this.lastDarkTheme = null
   }
 
   private refreshIcon(): void {
     if (!this.tray) return
-    this.tray.setImage(loadTrayIcon(this.options.iconPath, nativeTheme.shouldUseDarkColors))
+    const darkTheme = isDarkSystemTrayTheme()
+    if (this.lastDarkTheme === darkTheme) return
+    this.lastDarkTheme = darkTheme
+    this.tray.setImage(loadTrayIcon(this.options.iconPath, darkTheme))
   }
 }
