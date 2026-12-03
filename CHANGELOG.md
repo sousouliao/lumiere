@@ -4,6 +4,25 @@ All notable user-visible changes to Lumiere are documented in this file.
 
 ## [Unreleased]
 
+Target version: `0.13.2`
+Release platforms: Windows
+
+### Changed
+
+- Default fresh Windows installations to `<Drive>:\Lumiere` on the first available non-system fixed drive (falling back to the standard user folder on single-drive systems), while preserving existing installation paths on upgrades and `/D=` overrides.
+
+### Fixed
+
+- Read Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\SystemUsesLightTheme` directly and listen for native `WM_SETTINGCHANGE` notifications so the tray icon reliably renders in white on dark taskbars under custom Windows themes.
+- Enable `ManifestDPIAware` in the Windows NSIS installer and uninstaller so setup pages render crisply on 4K and high-DPI displays.
+
+### Known limitations
+
+- The Windows installer is not Authenticode signed; Windows may show an unknown-publisher or SmartScreen warning, or block execution. Verify the downloaded EXE against `SHA256SUMS` before running.
+- Windows Graphics Capture retains its system capture border. Output remains sRGB Visual Match PNG, not HDR-preserved export.
+- Automatic startup after Windows sign-in and changes made in Windows Startup Apps retain the installed-release verification limitation from v0.8.0.
+- Public release artifacts are published for Windows x64; macOS arm64 remains an unsigned personal local build (`pnpm package:mac`).
+
 ## [0.13.1] - 2026-12-03
 
 Release platforms: Windows
