@@ -1,0 +1,506 @@
+import CoreGraphics
+import Foundation
+
+/// Active Region overlay interaction tool.
+/// Toolbar order follows ADR 0023: Rect, Spotlight, Arrow, Freehand.
+enum AnnotationTool: Equatable, Sendable {
+  case select
+  case rect
+  case spotlight
+  case arrow
+  case freehand
+
+  static let drawableToolbarOrder: [AnnotationTool] = [.rect, .spotlight, .arrow, .freehand]
+}
+
+/// Six curated sRGB ink colors shared with the Windows native overlay.
+enum InkColor: CaseIterable, Equatable, Sendable {
+  case coral
+  case amber
+  case mint
+  case cerulean
+  case chalk
+  case charcoal
+
+  var srgbComponents: (r: CGFloat, g: CGFloat, b: CGFloat) {
+    switch self {
+    case .coral: return (232.0 / 255.0, 102.0 / 255.0, 90.0 / 255.0)
+    case .amber: return (240.0 / 255.0, 180.0 / 255.0, 76.0 / 255.0)
+    case .mint: return (107.0 / 255.0, 196.0 / 255.0, 132.0 / 255.0)
+    case .cerulean: return (78.0 / 255.0, 161.0 / 255.0, 243.0 / 255.0)
+    case .chalk: return (247.0 / 255.0, 245.0 / 255.0, 240.0 / 255.0)
+    case .charcoal: return (24.0 / 255.0, 22.0 / 255.0, 21.0 / 255.0)
+    }
+  }
+
+  var cgColor: CGColor {
+    let c = srgbComponents
+    return RegionTheme.rgba(c.r, c.g, c.b, alpha: 1.0)
+  }
+}
+
+/// Three stroke weights in logical points.
+enum AnnotationStrokeWidth: CaseIterable, Equatable, Sendable {
+  case small
+  case medium
+  case large
+
+  var points: CGFloat {
+    switch self {
+    case .small: return 2.0
+    case .medium: return 3.5
+    case .large: return 6.0
+    }
+  }
+
+  var indicatorDiameter: CGFloat {
+    switch self {
+    case .small: return 4.5
+    case .medium: return 7.0
+    case .large: return 10.0
+    }
+  }
+}
+
+/// Three Spotlight dimming levels matching ADR 0023 (`40%`, `55%`, `72%`).
+enum SpotlightDim: CaseIterable, Equatable, Sendable {
+  case soft
+  case standard
+  case deep
+
+  var alpha: CGFloat {
+    switch self {
+    case .soft: return 0.40
+    case .standard: return 0.55
+    case .deep: return 0.72
+    }
+  }
+
+  var label: String {
+    switch self {
+    case .soft: return "40%"
+    case .standard: return "55%"
+    case .deep: return "72%"
+    }
+  }
+}
+
+/// Concrete geometric payload for a single annotation in display-local logical coordinates.
+enum AnnotationKind: Equatable, Sendable {
+  case rect(rect: CGRect, color: InkColor, width: AnnotationStrokeWidth)
+  case spotlight(rect: CGRect)
+  case arrow(start: CGPoint, end: CGPoint, color: InkColor, width: AnnotationStrokeWidth)
+  case freehand(points: [CGPoint], color: InkColor, width: AnnotationStrokeWidth)
+
+  var isSpotlight: Bool {
+    if case .spotlight = self { return true }
+    return false
+  }
+
+  var color: InkColor? {
+    switch self {
+    case .rect(_, let color, _), .arrow(_, _, let color, _), .freehand(_, let color, _):
+      return color
+    case .spotlight:
+      return nil
+    }
+  }
+
+  var strokeWidth: AnnotationStrokeWidth? {
+    switch self {
+    case .rect(_, _, let width), .arrow(_, _, _, let width), .freehand(_, _, let width):
+      return width
+    case .spotlight:
+      return nil
+    }
+  }
+
+  func boundingBox() -> CGRect {
+    switch self {
+    case .rect(let rect, _, _), .spotlight(let rect):
+      return rect
+    case .arrow(let start, let end, _, _):
+      return CGRect(
+        x: min(start.x, end.x),
+        y: min(start.y, end.y),
+        width: abs(end.x - start.x),
+        height: abs(end.y - start.y)
+      )
+    case .freehand(let points, _, _):
+      guard let first = points.first else { return .zero }
+      var minX = first.x
+      var maxX = first.x
+      var minY = first.y
+      var maxY = first.y
+      for pt in points.dropFirst() {
+        minX = min(minX, pt.x)
+        maxX = max(maxX, pt.x)
+        minY = min(minY, pt.y)
+        maxY = max(maxY, pt.y)
+      }
+      return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+  }
+}
+
+struct AnnotationItem: Equatable, Sendable {
+  let id: UInt64
+  var kind: AnnotationKind
+}
+
+enum AnnotationHandle: Equatable, Sendable {
+  case rectHandle(SelectionHandle)
+  case arrowStart
+  case arrowEnd
+}
+
+/// Immutable snapshot handed off from the overlay to the export pipeline.
+struct RegionAnnotationSnapshot: Equatable, Sendable {
+  let items: [AnnotationItem]
+  let spotlightDim: SpotlightDim
+
+  static let empty = RegionAnnotationSnapshot(items: [], spotlightDim: .standard)
+
+  var isEmpty: Bool { items.isEmpty }
+  var hasSpotlights: Bool { items.contains { $0.kind.isSpotlight } }
+}
+
+/// Self-contained annotation model with undo/redo history, selection, hit-testing,
+/// translation, and handle-based resizing.
+struct AnnotationStore: Equatable, Sendable {
+  private struct HistoryEntry: Equatable, Sendable {
+    let items: [AnnotationItem]
+    let spotlightDim: SpotlightDim
+  }
+
+  private static let maxHistoryDepth = 100
+  private static let minRectSide: CGFloat = 8
+  private static let minArrowLength: CGFloat = 6
+
+  private(set) var items: [AnnotationItem] = []
+  private(set) var selectedID: UInt64?
+  private(set) var spotlightDim: SpotlightDim = .standard
+
+  private var nextID: UInt64 = 1
+  private var undoStack: [HistoryEntry] = []
+  private var redoStack: [HistoryEntry] = []
+
+  var canUndo: Bool { !undoStack.isEmpty }
+  var canRedo: Bool { !redoStack.isEmpty }
+  var hasAnnotations: Bool { !items.isEmpty }
+  var hasSpotlights: Bool { items.contains { $0.kind.isSpotlight } }
+
+  var selectedItem: AnnotationItem? {
+    guard let selectedID else { return nil }
+    return items.first { $0.id == selectedID }
+  }
+
+  var snapshot: RegionAnnotationSnapshot {
+    RegionAnnotationSnapshot(items: items, spotlightDim: spotlightDim)
+  }
+
+  mutating func reset() {
+    items.removeAll()
+    selectedID = nil
+    spotlightDim = .standard
+    undoStack.removeAll()
+    redoStack.removeAll()
+  }
+
+  mutating func select(_ id: UInt64?) {
+    if let id, items.contains(where: { $0.id == id }) {
+      selectedID = id
+    } else {
+      selectedID = nil
+    }
+  }
+
+  mutating func pushUndoCheckpoint() {
+    let entry = HistoryEntry(items: items, spotlightDim: spotlightDim)
+    if undoStack.last == entry { return }
+    undoStack.append(entry)
+    if undoStack.count > Self.maxHistoryDepth {
+      undoStack.removeFirst(undoStack.count - Self.maxHistoryDepth)
+    }
+    redoStack.removeAll()
+  }
+
+  @discardableResult
+  mutating func add(_ kind: AnnotationKind, selectNewItem: Bool = false) -> UInt64 {
+    pushUndoCheckpoint()
+    let id = nextID
+    nextID += 1
+    items.append(AnnotationItem(id: id, kind: kind))
+    selectedID = selectNewItem ? id : nil
+    return id
+  }
+
+  mutating func updateItem(id: UInt64, kind: AnnotationKind) {
+    guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+    items[index].kind = kind
+  }
+
+  @discardableResult
+  mutating func deleteSelected() -> Bool {
+    guard let selectedID,
+      let index = items.firstIndex(where: { $0.id == selectedID })
+    else { return false }
+    pushUndoCheckpoint()
+    items.remove(at: index)
+    self.selectedID = nil
+    return true
+  }
+
+  @discardableResult
+  mutating func clearSpotlights() -> Bool {
+    guard hasSpotlights else { return false }
+    pushUndoCheckpoint()
+    items.removeAll { $0.kind.isSpotlight }
+    if let selectedID, !items.contains(where: { $0.id == selectedID }) {
+      self.selectedID = nil
+    }
+    return true
+  }
+
+  mutating func setSpotlightDim(_ dim: SpotlightDim) {
+    guard spotlightDim != dim else { return }
+    if hasSpotlights {
+      pushUndoCheckpoint()
+    }
+    spotlightDim = dim
+  }
+
+  mutating func applyColorToSelected(_ color: InkColor) {
+    mutateSelectedVector { kind in
+      switch kind {
+      case .rect(let rect, let existing, let width) where existing != color:
+        return .rect(rect: rect, color: color, width: width)
+      case .arrow(let start, let end, let existing, let width) where existing != color:
+        return .arrow(start: start, end: end, color: color, width: width)
+      case .freehand(let points, let existing, let width) where existing != color:
+        return .freehand(points: points, color: color, width: width)
+      default:
+        return nil
+      }
+    }
+  }
+
+  mutating func applyWidthToSelected(_ width: AnnotationStrokeWidth) {
+    mutateSelectedVector { kind in
+      switch kind {
+      case .rect(let rect, let color, let existing) where existing != width:
+        return .rect(rect: rect, color: color, width: width)
+      case .arrow(let start, let end, let color, let existing) where existing != width:
+        return .arrow(start: start, end: end, color: color, width: width)
+      case .freehand(let points, let color, let existing) where existing != width:
+        return .freehand(points: points, color: color, width: width)
+      default:
+        return nil
+      }
+    }
+  }
+
+  @discardableResult
+  mutating func undo() -> Bool {
+    applyHistoryTransition(poppingFrom: &undoStack, pushingTo: &redoStack)
+  }
+
+  @discardableResult
+  mutating func redo() -> Bool {
+    applyHistoryTransition(poppingFrom: &redoStack, pushingTo: &undoStack)
+  }
+
+  private mutating func mutateSelectedVector(_ transform: (AnnotationKind) -> AnnotationKind?) {
+    guard let selectedID,
+      let index = items.firstIndex(where: { $0.id == selectedID }),
+      let updated = transform(items[index].kind)
+    else { return }
+    pushUndoCheckpoint()
+    items[index].kind = updated
+  }
+
+  private mutating func applyHistoryTransition(
+    poppingFrom source: inout [HistoryEntry],
+    pushingTo destination: inout [HistoryEntry]
+  ) -> Bool {
+    guard let target = source.popLast() else { return false }
+    destination.append(HistoryEntry(items: items, spotlightDim: spotlightDim))
+    items = target.items
+    spotlightDim = target.spotlightDim
+    if let selectedID, !items.contains(where: { $0.id == selectedID }) {
+      self.selectedID = nil
+    }
+    return true
+  }
+
+  // MARK: - Hit Testing
+
+  func hitTestSelectedHandle(
+    at point: CGPoint,
+    hitRadius: CGFloat = RegionTheme.handleHitRadius
+  ) -> AnnotationHandle? {
+    guard let item = selectedItem else { return nil }
+    switch item.kind {
+    case .rect(let rect, _, _), .spotlight(let rect):
+      guard let handle = RegionGeometry.hitTestHandle(at: point, in: rect, hitRadius: hitRadius)
+      else { return nil }
+      return .rectHandle(handle)
+    case .arrow(let start, let end, _, _):
+      if hypot(point.x - end.x, point.y - end.y) <= hitRadius { return .arrowEnd }
+      if hypot(point.x - start.x, point.y - start.y) <= hitRadius { return .arrowStart }
+      return nil
+    case .freehand:
+      return nil
+    }
+  }
+
+  /// Resolves the topmost annotation under `point`. Vector annotations render above
+  /// Spotlights, so they take hit-test precedence before falling back to Spotlights.
+  func hitTestItem(at point: CGPoint, tolerance: CGFloat = 8) -> UInt64? {
+    for item in items.reversed() where !item.kind.isSpotlight {
+      if matches(item.kind, point: point, tolerance: tolerance) {
+        return item.id
+      }
+    }
+    for item in items.reversed() where item.kind.isSpotlight {
+      if matches(item.kind, point: point, tolerance: tolerance) {
+        return item.id
+      }
+    }
+    return nil
+  }
+
+  // MARK: - Manipulation
+
+  static func translated(
+    _ kind: AnnotationKind,
+    by delta: CGPoint,
+    within selection: CGRect
+  ) -> AnnotationKind {
+    switch kind {
+    case .rect(let rect, let color, let width):
+      return .rect(
+        rect: RegionGeometry.translate(rect: rect, by: delta, within: selection),
+        color: color,
+        width: width
+      )
+    case .spotlight(let rect):
+      return .spotlight(rect: RegionGeometry.translate(rect: rect, by: delta, within: selection))
+    case .arrow(let start, let end, let color, let width):
+      let box = CGRect(
+        x: min(start.x, end.x),
+        y: min(start.y, end.y),
+        width: abs(end.x - start.x),
+        height: abs(end.y - start.y)
+      )
+      let moved = RegionGeometry.translate(rect: box, by: delta, within: selection)
+      let dx = moved.minX - box.minX
+      let dy = moved.minY - box.minY
+      return .arrow(
+        start: CGPoint(x: start.x + dx, y: start.y + dy),
+        end: CGPoint(x: end.x + dx, y: end.y + dy),
+        color: color,
+        width: width
+      )
+    case .freehand(let points, let color, let width):
+      let box = kind.boundingBox()
+      let moved = RegionGeometry.translate(rect: box, by: delta, within: selection)
+      let dx = moved.minX - box.minX
+      let dy = moved.minY - box.minY
+      return .freehand(
+        points: points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) },
+        color: color,
+        width: width
+      )
+    }
+  }
+
+  static func resized(
+    _ kind: AnnotationKind,
+    handle: AnnotationHandle,
+    to rawPoint: CGPoint,
+    within selection: CGRect
+  ) -> AnnotationKind {
+    let point = RegionGeometry.clampPoint(rawPoint, to: selection)
+    switch (kind, handle) {
+    case (.rect(let rect, let color, let width), .rectHandle(let rectHandle)):
+      let resized = RegionGeometry.resize(
+        rect: rect,
+        handle: rectHandle,
+        to: point,
+        within: selection,
+        minWidth: minRectSide,
+        minHeight: minRectSide
+      )
+      return .rect(rect: resized, color: color, width: width)
+    case (.spotlight(let rect), .rectHandle(let rectHandle)):
+      let resized = RegionGeometry.resize(
+        rect: rect,
+        handle: rectHandle,
+        to: point,
+        within: selection,
+        minWidth: minRectSide,
+        minHeight: minRectSide
+      )
+      return .spotlight(rect: resized)
+    case (.arrow(_, let end, let color, let width), .arrowStart):
+      guard hypot(end.x - point.x, end.y - point.y) >= minArrowLength else { return kind }
+      return .arrow(start: point, end: end, color: color, width: width)
+    case (.arrow(let start, _, let color, let width), .arrowEnd):
+      guard hypot(point.x - start.x, point.y - start.y) >= minArrowLength else { return kind }
+      return .arrow(start: start, end: point, color: color, width: width)
+    default:
+      return kind
+    }
+  }
+
+  static func isValidDraft(_ kind: AnnotationKind) -> Bool {
+    switch kind {
+    case .rect(let rect, _, _), .spotlight(let rect):
+      return rect.width >= minRectSide && rect.height >= minRectSide
+    case .arrow(let start, let end, _, _):
+      return hypot(end.x - start.x, end.y - start.y) >= minArrowLength
+    case .freehand(let points, _, _):
+      return points.count >= 2
+    }
+  }
+
+  // MARK: - Private Geometry Helpers
+
+  private func matches(_ kind: AnnotationKind, point: CGPoint, tolerance: CGFloat) -> Bool {
+    switch kind {
+    case .rect(let rect, _, let width):
+      let band = max(tolerance, width.points * 0.5 + 4)
+      let outer = rect.insetBy(dx: -band, dy: -band)
+      guard outer.contains(point) else { return false }
+      let inner = rect.insetBy(dx: band, dy: band)
+      return inner.isNull || inner.isEmpty || !inner.contains(point)
+    case .spotlight(let rect):
+      return rect.contains(point)
+    case .arrow(let start, let end, _, let width):
+      return Self.distanceToSegment(point, start, end) <= max(tolerance, width.points + 4)
+    case .freehand(let points, _, let width):
+      let threshold = max(tolerance, width.points + 4)
+      guard points.count >= 2 else { return false }
+      for i in 0..<(points.count - 1) {
+        if Self.distanceToSegment(point, points[i], points[i + 1]) <= threshold {
+          return true
+        }
+      }
+      return false
+    }
+  }
+
+  private static func distanceToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let lenSq = dx * dx + dy * dy
+    if lenSq <= 0.0001 {
+      return hypot(p.x - a.x, p.y - a.y)
+    }
+    let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+    let projX = a.x + t * dx
+    let projY = a.y + t * dy
+    return hypot(p.x - projX, p.y - projY)
+  }
+}

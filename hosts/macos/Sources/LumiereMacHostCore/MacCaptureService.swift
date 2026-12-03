@@ -39,7 +39,7 @@ public struct CaptureTiming: Sendable {
 }
 
 public actor MacCaptureService {
-  private static let regionLeaseMilliseconds = 60_000
+  private static let regionLeaseMilliseconds = 300_000
   private static let issuedRegionTargetLimit = 8
   private var frozenRegion: FrozenRegionSession?
   private var issuedRegionTargets: [String: ActiveDisplayTarget] = [:]
@@ -206,6 +206,7 @@ public actor MacCaptureService {
     while nativeRegionRequestID == requestID && !nativeRegionCancelled {
       do {
         let frame = try await acquireFrozenFrame(target: target)
+        let windowTargets = RegionWindowTargets.snapshot(for: target.displayID)
         Task { await self.warmScreenCaptureKitIfAuthorized() }
         reportTiming(requestID: requestID, stage: "frame-acquired",
                      startedAt: startedAt, width: frame.image.width, height: frame.image.height)
@@ -230,16 +231,17 @@ public actor MacCaptureService {
               image: preview,
               displayID: activeTarget.displayID,
               logicalSize: frame.targetLogicalSize,
+              windowTargets: windowTargets,
               onDisplayChange: { displayID in
                 Task { await self.finishNativeSelection(.switchDisplay(displayID)) }
               },
               onTopologyChange: {
                 Task { await self.finishNativeSelection(.topologyChanged) }
               },
-              onSelection: { geometry in
+              onSelection: { result in
                 Task {
                   await self.finishNativeSelection(
-                    geometry.map(NativeSelectionOutcome.selected) ?? .cancelled
+                    result.map(NativeSelectionOutcome.selected) ?? .cancelled
                   )
                 }
               },
@@ -300,7 +302,7 @@ public actor MacCaptureService {
           target = nextTarget
           reportTiming(requestID: requestID, stage: "switch-target-resolved", startedAt: startedAt)
           continue
-        case .selected(let selection):
+        case .selected(let selectionResult):
           expiration.cancel()
           guard !nativeRegionCancelled && !nativeRegionExpired else {
             return nativeCancellationResult()
@@ -310,7 +312,7 @@ public actor MacCaptureService {
               targetLogicalSize: frame.targetLogicalSize,
               filterLogicalSize: frame.filterLogicalSize,
               pointPixelScale: frame.pointPixelScale,
-              region: selection
+              region: selectionResult.geometry
             ),
             let croppedImage = geometry.makeOutputImage(from: frame.image)
           else {
@@ -319,7 +321,33 @@ public actor MacCaptureService {
                           retryable: true)
             )
           }
-          let png = try makeVisualMatchPNG(croppedImage, sourceIsHDR: frame.capturesHDR)
+          let visualMatch = try makeVisualMatchImage(
+            croppedImage,
+            sourceIsHDR: frame.capturesHDR,
+            outputPixelSize: nil
+          )
+          let finalImage: CGImage
+          if selectionResult.annotations.isEmpty {
+            finalImage = visualMatch
+          } else {
+            guard
+              let composited = RegionRenderer.compositeAnnotations(
+                onto: visualMatch,
+                selection: selectionResult.geometry,
+                annotations: selectionResult.annotations
+              )
+            else {
+              return .failed(
+                HostFailure(
+                  code: .unexpectedFailure,
+                  message: "Failed to composite Region annotations for export.",
+                  retryable: true
+                )
+              )
+            }
+            finalImage = composited
+          }
+          let png = try encodePNG(finalImage)
           let deliveries = await MacCaptureDelivery.deliver(
             png, to: parameters.delivery, saveDirectory: parameters.saveDirectory
           )
@@ -730,7 +758,7 @@ public actor MacCaptureService {
       ? SCStreamConfiguration(preset: .captureHDRScreenshotLocalDisplay)
       : SCStreamConfiguration()
     geometry.apply(to: configuration)
-    configuration.showsCursor = true
+    configuration.showsCursor = false
     let image = try await SCScreenshotManager.captureImage(
       contentFilter: filter,
       configuration: configuration
@@ -952,7 +980,7 @@ private enum NativeSelectionOutcome {
   case topologyChanged
   case activationFailed(String)
   case switchDisplay(CGDirectDisplayID)
-  case selected(CaptureGeometry)
+  case selected(NativeRegionSelectionResult)
 }
 
 private enum MacCaptureSessionError: Error {

@@ -352,7 +352,7 @@ export class JsonlHostClient implements CaptureHostTransport {
       return Promise.reject(new Error('Duplicate Host request ID'))
     }
     const child = this.ensureRunning()
-    const timeoutMs = method === 'captureRegion' ? 70_000 : 15_000
+    const timeoutMs = method === 'captureRegion' ? 310_000 : 15_000
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
