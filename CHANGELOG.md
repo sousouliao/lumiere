@@ -4,6 +4,26 @@ All notable user-visible changes to Lumiere are documented in this file.
 
 ## [Unreleased]
 
+Target version: `0.13.0`
+
+Release platforms: Windows
+
+### Added
+
+- Migrate the desktop shell from Tauri 2 to Electron with a refined single-panel Capture layout, reusable dark tray menu popup, and `electron-updater` GitHub Release update checks.
+
+### Changed
+
+- Extend the desktop shell region capture request timeout to 310 seconds to match the native 300-second region selection and annotation lease.
+- Replace Tauri `latest.json` updates with Electron `latest.yml` updates; existing v0.12.0 Tauri users must manually install v0.13.0 once before in-app updates resume between Electron releases.
+
+### Known limitations
+
+- The Windows installer is not Authenticode signed; Windows may show an unknown-publisher or SmartScreen warning, or block execution. Verify the downloaded EXE against `SHA256SUMS` before running.
+- Windows Graphics Capture retains its system capture border. Output remains sRGB Visual Match PNG, not HDR-preserved export.
+- Automatic startup after Windows sign-in and changes made in Windows Startup Apps retain the installed-release verification limitation from v0.8.0.
+- Public release artifacts are published for Windows x64; macOS arm64 remains an unsigned personal local build (`pnpm package:mac`).
+
 ## [0.12.0] - 2026-11-19
 
 Release platforms: Windows

@@ -25,7 +25,7 @@ boundaries, `CURRENT.md` owns the frontier, and Git owns history.
 
 ## Platform
 
-`Tauri 2` · `React` · `TypeScript` · `Rust` · `WebView2` · `WGC/D3D11/DXGI`
+`Electron` · `React` · `TypeScript` · `Rust` · `WGC/D3D11/DXGI` · `Swift / ScreenCaptureKit (macOS local)`
 
 ## Install on Windows
 
@@ -39,16 +39,13 @@ Get-FileHash .\Lumiere-Setup-<version>-x64.exe -Algorithm SHA256
 
 Because early releases are not yet code-signed, Windows SmartScreen may display an unknown-publisher warning. Continue
 only when the calculated digest matches `SHA256SUMS` from the official release. The assisted installer runs
-per user, allows a custom destination, and can create desktop and Start menu shortcuts. Uninstall
+per user, allows a custom destination, and can create Start menu shortcuts. Uninstall
 Lumiere through Windows Settings or its Start menu shortcut. Windows releases intentionally exclude
 the production borderless-capture identity, so Windows Graphics Capture keeps its system capture border.
-Lumiere checks for updates periodically; download and silent restart installation are
-explicit actions in System settings. Ordinary quit does not install. Existing v0.5.0 users need
-one manual upgrade to obtain this capability. Public v0.5.0 has no in-app updater.
-Unsigned updates can still be blocked by Windows application-control policies.
-From v0.7.0, the app verifies updater signatures and signed versions independently of
-Windows publisher identity. Upgrading from v0.6.0 preserves settings and the existing
-installation location; user-owned files are retained while old application files are removed.
+Lumiere checks GitHub Releases periodically via `electron-updater`; download and restart installation are
+explicit actions in System settings. Ordinary quit does not install. Upgrading from the previous Tauri
+v0.12.0 release to Electron v0.13.0 requires one manual installation; subsequent Electron releases update
+in-app. Unsigned updates can still be blocked by Windows application-control policies.
 
 System settings includes an optional **Launch at login** switch, off by default.
 It starts Lumiere quietly in the system tray for the current Windows user without administrator
@@ -58,11 +55,10 @@ button to review Startup Apps.
 ## Repository Layout
 
 ```text
-apps/       Tauri shell and retained React UI
+apps/       Electron desktop shell and shared React UI
 protocol/   language-neutral platform-host schemas and fixtures
-hosts/      separate resident Windows Rust Host
+hosts/      separate resident Windows Rust Host and macOS Swift Host
 crates/     typed capture contract and independent Windows capture library
-tools/      transactional Windows installer helper
 knowledge/  contracts, current state, ADRs, roadmap, and runbooks
-scripts/    cross-repository structural checks
+scripts/    cross-repository structural and release checks
 ```
