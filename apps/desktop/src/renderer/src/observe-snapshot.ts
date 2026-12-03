@@ -19,7 +19,7 @@ export function observeSnapshot<T>({
     state.receivedEvent = true
     onSnapshot(snapshot, 'event')
   })
-  void stop.ready
+  void Promise.resolve(stop.ready)
     .then(async () => {
       if (!acceptsInitial()) return
       const snapshot = await read()

@@ -1,7 +1,8 @@
 # AGENTS.md
 
-Lumiere is a Windows HDR-aware screenshot tool. Tauri/React owns the desktop shell;
-Rust owns a resident JSONL Host and independent WGC/D3D11/DXGI capture library.
+Lumiere is an HDR-aware screenshot tool for Windows and macOS. Electron/React owns
+the desktop shell; native resident JSONL Hosts (Rust WGC/D3D11/DXGI on Windows, Swift
+ScreenCaptureKit on macOS) own capture and sRGB Visual Match conversion.
 This file is a map, not a project manual.
 
 ## Start

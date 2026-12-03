@@ -87,9 +87,21 @@ export function parseShortcutAccelerator(value: unknown): string {
   return [...MODIFIERS.filter((modifier) => modifiers.includes(modifier)), key].join('+')
 }
 
-export function formatShortcutAccelerator(accelerator: string | null): string {
+export function formatShortcutAccelerator(
+  accelerator: string | null,
+  platform: 'windows' | 'macos' = 'windows',
+): string {
   if (!accelerator) return 'Not configured'
   const parts = parseShortcutAccelerator(accelerator).split('+')
+  if (platform === 'macos') {
+    const macLabels: Readonly<Record<string, string>> = {
+      Command: '⌘',
+      Control: '⌃',
+      Alt: '⌥',
+      Shift: '⇧',
+    }
+    return parts.map((part) => macLabels[part] ?? part).join('')
+  }
   const labels: Readonly<Record<string, string>> = {
     Command: 'Super',
     Control: 'Ctrl',

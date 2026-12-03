@@ -1,0 +1,49 @@
+appId: com.lumiere.desktop
+productName: Lumiere
+directories:
+  output: ../../artifacts/release
+  buildResources: resources
+files:
+  - out/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: resources/icons/windows/app.ico
+  artifactName: Lumiere-Setup-${version}-${arch}.${ext}
+  extraResources:
+    - from: ../../target/release/lumiere-windows-host.exe
+      to: bin/lumiere-windows-host.exe
+    - from: resources/icons/windows
+      to: icons/windows
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: false
+  createStartMenuShortcut: true
+  shortcutName: Lumiere
+  uninstallDisplayName: Lumiere
+mac:
+  category: public.app-category.utilities
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  icon: resources/icons/mac/app.icns
+  artifactName: Lumiere-${version}-${arch}.${ext}
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  extraResources:
+    - from: ../../hosts/macos/.build/release/LumiereMacHost
+      to: bin/LumiereMacHost
+    - from: resources/icons/mac
+      to: icons/mac
+publish:
+  provider: github
+  owner: sousouliao
+  repo: lumiere
+  releaseType: release

@@ -2,15 +2,18 @@ import { access } from 'node:fs/promises'
 import process from 'node:process'
 
 const requiredPaths = [
-  'apps/desktop/src-tauri/Cargo.toml',
+  'apps/desktop/electron.vite.config.ts',
+  'apps/desktop/electron-builder.yml',
+  'apps/desktop/src/main/index.ts',
+  'apps/desktop/src/preload/index.ts',
   'apps/desktop/src/renderer',
   'crates/capture-contract/Cargo.toml',
   'crates/capture-windows/Cargo.toml',
   'hosts/windows/Cargo.toml',
   'hosts/windows/rust/main.rs',
+  'hosts/macos/Package.swift',
   'protocol/platform-host/v5.schema.json',
   'protocol/platform-host/v6.schema.json',
-  'tools/windows-installer/Cargo.toml',
 ]
 
 const forbiddenPaths = [
@@ -21,10 +24,9 @@ const forbiddenPaths = [
   'Directory.Packages.props',
   'knowledge/evidence',
   'hosts/windows/Lumiere.Windows.sln',
-  'hosts/macos/Package.swift',
-  'apps/desktop/electron.vite.config.ts',
-  'apps/desktop/src/main/index.ts',
-  'apps/desktop/src/preload/index.ts',
+  'apps/desktop/src-tauri',
+  'apps/desktop/vite.tauri.config.ts',
+  'tools/windows-installer',
 ]
 
 const missing = []

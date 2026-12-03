@@ -10,7 +10,7 @@ export interface CaptureNotice {
   tone: 'critical' | 'caution'
   title: string
   detail: string
-  recovery?: 'folder' | 'output'
+  recovery?: 'folder' | 'output' | 'permission'
 }
 
 export interface CaptureCompletion {
@@ -24,7 +24,8 @@ export interface CaptureActivity {
   lastCompletion: CaptureCompletion | null
 }
 
-export type CaptureRecoveryAction = 'capture-again' | 'choose-folder' | 'open-settings' | 'refresh'
+export type CaptureRecoveryAction =
+  'capture-again' | 'choose-folder' | 'open-settings' | 'open-screen-recording-settings' | 'refresh'
 
 export function captureRecoveryActions(
   result: CaptureCommandResult,
@@ -40,6 +41,11 @@ export function captureRecoveryActions(
       return [
         { action: 'open-settings', label: 'Output settings…' },
         { action: 'capture-again', label: 'Capture again' },
+      ]
+    case 'permission':
+      return [
+        { action: 'open-screen-recording-settings', label: 'Screen Recording settings…' },
+        { action: 'refresh', label: 'Check again' },
       ]
     default:
       return [{ action: 'capture-again', label: 'Capture again' }]

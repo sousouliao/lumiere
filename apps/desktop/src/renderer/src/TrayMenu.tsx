@@ -1,20 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Button } from '@/components/motion/button/base'
+import type { TrayMenuAction, TrayMenuSnapshot } from '../../shared/tray-command'
 
-interface CaptureItem {
-  label: string
-  shortcut: string
-  enabled: boolean
-}
-interface Snapshot {
-  revision: number
-  region: CaptureItem
-  display: CaptureItem
-}
-const initial: Snapshot = {
+const initial: TrayMenuSnapshot = {
   revision: 0,
   region: { label: 'Capture Region', shortcut: '', enabled: false },
   display: { label: 'Capture Display', shortcut: '', enabled: false },
@@ -29,47 +17,36 @@ export function TrayMenu(): React.JSX.Element {
   useEffect(() => {
     let current = true
     let revision = 0
-    const apply = (value: Snapshot) => {
+    const apply = (value: TrayMenuSnapshot): void => {
       if (current && value.revision >= revision) {
         revision = value.revision
         setSnapshot(value)
       }
     }
     let focusFrame = 0
-    const unlisteners: UnlistenFn[] = []
-    const register = (unlisten: UnlistenFn) => {
-      if (current) unlisteners.push(unlisten)
-      else unlisten()
-    }
-    const subscriptions = Promise.allSettled([
-      listen<Snapshot>('tray-menu-changed', ({ payload }) => {
-        if (!current) return
-        apply(payload)
-      }).then(register),
-      listen('tray-menu-opened', () => {
-        if (!current) return
-        actionPending.current = false
-        setPending(false)
-        cancelAnimationFrame(focusFrame)
-        focusFrame = requestAnimationFrame(() => {
-          buttons.current.find((button) => button && !button.disabled)?.focus()
-        })
-      }).then(register),
-    ])
-    void subscriptions
-      .then(async (results) => {
-        for (const result of results) {
-          if (result.status === 'rejected')
-            console.error('Tray menu subscription failed', result.reason)
-        }
-        const value = await invoke<Snapshot>('get_tray_menu_snapshot')
+    const tray = window.lumiereTray
+    const stopChanged = tray.onChanged((payload) => {
+      apply(payload)
+    })
+    const stopOpened = tray.onOpened(() => {
+      if (!current) return
+      actionPending.current = false
+      setPending(false)
+      cancelAnimationFrame(focusFrame)
+      focusFrame = requestAnimationFrame(() => {
+        buttons.current.find((button) => button && !button.disabled)?.focus()
+      })
+    })
+    void tray
+      .getSnapshot()
+      .then((value) => {
         apply(value)
       })
       .catch((error: unknown) => {
         console.error('Tray menu initialization failed', error)
       })
       .then(async () => {
-        if (current) await invoke('tray_menu_ready')
+        if (current) await tray.ready()
       })
       .catch((error: unknown) => {
         console.error('Tray menu readiness failed', error)
@@ -77,26 +54,26 @@ export function TrayMenu(): React.JSX.Element {
     return () => {
       current = false
       cancelAnimationFrame(focusFrame)
-      unlisteners.forEach((unlisten) => {
-        unlisten()
-      })
+      stopChanged()
+      stopOpened()
     }
   }, [])
 
-  const activate = (action: string) => {
+  const activate = (action: TrayMenuAction): void => {
     if (actionPending.current) return
     actionPending.current = true
     setPending(true)
-    void invoke('tray_menu_action', { action }).catch((error: unknown) => {
+    void window.lumiereTray.activate(action).catch((error: unknown) => {
       console.error('Tray menu action failed', action, error)
       actionPending.current = false
       setPending(false)
     })
   }
-  const keyboard = (event: KeyboardEvent) => {
+
+  const keyboard = (event: KeyboardEvent): void => {
     if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault()
-      void getCurrentWindow().close()
+      void window.lumiereTray.dismiss()
       return
     }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -118,18 +95,20 @@ export function TrayMenu(): React.JSX.Element {
             : (index + (event.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length
     enabled[next]?.focus()
   }
-  const items = [
+
+  const items: { action: TrayMenuAction; label: string; shortcut: string; enabled: boolean }[] = [
     { action: 'region', ...snapshot.region },
     { action: 'display', ...snapshot.display },
     { action: 'open', label: 'Open Lumiere', shortcut: '', enabled: true },
     { action: 'settings', label: 'Settings…', shortcut: '', enabled: true },
     { action: 'quit', label: 'Quit Lumiere', shortcut: '', enabled: true },
   ]
+
   return (
     <div
       className="tray-menu-backdrop"
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) void getCurrentWindow().close()
+        if (event.target === event.currentTarget) void window.lumiereTray.dismiss()
       }}
     >
       <div className="tray-menu" role="menu" aria-label="Lumiere" onKeyDown={keyboard}>

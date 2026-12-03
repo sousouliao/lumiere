@@ -27,7 +27,7 @@ jobs:
       - name: Install shell dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify shared shell
+      - name: Verify desktop shell
         shell: bash
         run: |
           pnpm check
@@ -38,20 +38,11 @@ jobs:
         shell: pwsh
         run: rustup show active-toolchain
 
-      - name: Restore Rust dependency cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: windows-native
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build native release shell and Host
-        run: pnpm --filter @lumiere/desktop build:native
-
-      - name: Verify Rust workspace
+      - name: Verify Rust capture workspace
         shell: bash
         run: |
           cargo fmt --all -- --check
-          cargo clippy --locked --workspace --all-targets --features lumiere-desktop/custom-protocol -- -D warnings
-          cargo test --locked --workspace --features lumiere-desktop/custom-protocol
-          cargo build --locked -p lumiere-windows-host
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+          cargo build --locked --release -p lumiere-windows-host
           node scripts/verify-rust-protocol.mjs

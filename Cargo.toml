@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/capture-contract", "crates/capture-windows", "hosts/windows", "apps/desktop/src-tauri", "tools/windows-installer"]
+members = ["crates/capture-contract", "crates/capture-windows", "hosts/windows"]
 resolver = "3"
 
 [workspace.package]

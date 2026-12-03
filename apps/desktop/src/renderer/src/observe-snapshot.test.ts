@@ -1,16 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SnapshotSubscription } from '../../shared/snapshot-command'
 import { observeSnapshot } from './observe-snapshot'
-import { windowsApi } from './tauri-bridge'
-
-const { invoke, listen } = vi.hoisted(() => ({
-  invoke: vi.fn<() => Promise<unknown>>(),
-  listen:
-    vi.fn<
-      (event: string, callback: (event: { payload: unknown }) => void) => Promise<() => void>
-    >(),
-}))
-vi.mock('@tauri-apps/api/core', () => ({ invoke }))
-vi.mock('@tauri-apps/api/event', () => ({ listen }))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -22,103 +12,124 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-const channels = [
-  [
-    () => windowsApi.getSettingsSnapshot(),
-    (listener: (value: unknown) => void) => windowsApi.onSettingsChanged(listener),
-  ],
-  [
-    () => windowsApi.getUpdateSnapshot(),
-    (listener: (value: unknown) => void) => windowsApi.onUpdateChanged(listener),
-  ],
-  [
-    () => windowsApi.getCaptureActivity(),
-    (listener: (value: unknown) => void) => windowsApi.onCaptureActivityChanged(listener),
-  ],
-  [
-    () => windowsApi.getCaptureSurfaceSnapshot(),
-    (listener: (value: unknown) => void) => windowsApi.onCaptureSurfaceChanged(listener),
-  ],
-] as const
+function createMockChannel() {
+  const invoke = vi.fn<() => Promise<unknown>>()
+  const stopNative = vi.fn<() => void>()
+  let handler: ((value: unknown) => void) | undefined
 
-describe('snapshot observation through the Tauri adapter', () => {
+  const subscribe = (
+    listener: (value: unknown) => void,
+    ready: Promise<void> = Promise.resolve(),
+  ): SnapshotSubscription => {
+    let stopped = false
+    handler = (value) => {
+      if (!stopped) listener(value)
+    }
+    const stop = () => {
+      stopped = true
+      stopNative()
+    }
+    return Object.assign(stop, { ready })
+  }
+
+  return {
+    invoke,
+    stopNative,
+    subscribe,
+    emit: (value: unknown) => {
+      handler?.(value)
+    },
+  }
+}
+
+describe('snapshot observation', () => {
   beforeEach(() => vi.resetAllMocks())
   afterEach(() => vi.restoreAllMocks())
 
-  it.each(channels)('applies events ahead of late initial snapshots', async (read, subscribe) => {
-    const registration = deferred<() => void>()
+  it('applies events ahead of late initial snapshots', async () => {
+    const channel = createMockChannel()
+    const registration = deferred<undefined>()
     const initial = deferred<unknown>()
-    const stopNative = vi.fn()
-    listen.mockReturnValue(registration.promise)
-    invoke.mockReturnValue(initial.promise)
+    channel.invoke.mockReturnValue(initial.promise)
     const onSnapshot = vi.fn()
-    const stop = observeSnapshot<unknown>({ read, subscribe, onSnapshot })
-    expect(invoke).not.toHaveBeenCalled()
-    registration.resolve(stopNative)
-    await vi.waitFor(() => {
-      expect(invoke).toHaveBeenCalledOnce()
+    const stop = observeSnapshot<unknown>({
+      read: () => channel.invoke(),
+      subscribe: (listener) =>
+        channel.subscribe(
+          listener,
+          registration.promise.then(() => undefined),
+        ),
+      onSnapshot,
     })
-    listen.mock.calls[0]?.[1]({ payload: { state: 'new' } })
+    expect(channel.invoke).not.toHaveBeenCalled()
+    registration.resolve(undefined)
+    await vi.waitFor(() => {
+      expect(channel.invoke).toHaveBeenCalledOnce()
+    })
+    channel.emit({ state: 'new' })
     initial.resolve({ state: 'old' })
     await initial.promise
     await Promise.resolve()
     expect(onSnapshot.mock.calls).toEqual([[{ state: 'new' }, 'event']])
     stop()
-    expect(stopNative).toHaveBeenCalledOnce()
+    expect(channel.stopNative).toHaveBeenCalledOnce()
   })
 
   it('applies an initial snapshot after registration and continues listening', async () => {
-    listen.mockResolvedValue(vi.fn())
-    invoke.mockResolvedValue({ state: 'initial' })
+    const channel = createMockChannel()
+    channel.invoke.mockResolvedValue({ state: 'initial' })
     const onSnapshot = vi.fn()
     const stop = observeSnapshot({
-      read: () => windowsApi.getSettingsSnapshot(),
-      subscribe: (listener) => windowsApi.onSettingsChanged(listener),
+      read: () => channel.invoke(),
+      subscribe: (listener) => channel.subscribe(listener),
       onSnapshot,
     })
     await vi.waitFor(() => {
       expect(onSnapshot).toHaveBeenCalledWith({ state: 'initial' }, 'initial')
     })
-    listen.mock.calls[0]?.[1]({ payload: { state: 'changed' } })
+    channel.emit({ state: 'changed' })
     expect(onSnapshot).toHaveBeenLastCalledWith({ state: 'changed' }, 'event')
     stop()
   })
 
   it('releases a pending registration after unmount without reading or applying events', async () => {
-    const registration = deferred<() => void>()
-    const stopNative = vi.fn()
-    listen.mockReturnValue(registration.promise)
+    const channel = createMockChannel()
+    const registration = deferred<undefined>()
     const onSnapshot = vi.fn()
     const stop = observeSnapshot({
-      read: () => windowsApi.getSettingsSnapshot(),
-      subscribe: (listener) => windowsApi.onSettingsChanged(listener),
+      read: () => channel.invoke(),
+      subscribe: (listener) =>
+        channel.subscribe(
+          listener,
+          registration.promise.then(() => undefined),
+        ),
       onSnapshot,
     })
     stop()
-    registration.resolve(stopNative)
+    registration.resolve(undefined)
     await vi.waitFor(() => {
-      expect(stopNative).toHaveBeenCalledOnce()
+      expect(channel.stopNative).toHaveBeenCalledOnce()
     })
-    listen.mock.calls[0]?.[1]({ payload: { state: 'late' } })
-    expect(invoke).not.toHaveBeenCalled()
+    channel.emit({ state: 'late' })
+    expect(channel.invoke).not.toHaveBeenCalled()
     expect(onSnapshot).not.toHaveBeenCalled()
   })
 
   it('ignores a read failure after a live snapshot', async () => {
+    const channel = createMockChannel()
     const initial = deferred<unknown>()
-    listen.mockResolvedValue(vi.fn())
-    invoke.mockReturnValue(initial.promise)
+    channel.invoke.mockReturnValue(initial.promise)
     const onError = vi.fn()
     const stop = observeSnapshot({
-      read: () => windowsApi.getSettingsSnapshot(),
-      subscribe: (listener) => windowsApi.onSettingsChanged(listener),
+      read: () => channel.invoke(),
+      subscribe: (listener) => channel.subscribe(listener),
       onSnapshot: vi.fn(),
       onError,
     })
     await vi.waitFor(() => {
-      expect(invoke).toHaveBeenCalledOnce()
+      expect(channel.invoke).toHaveBeenCalledOnce()
     })
-    listen.mock.calls[0]?.[1]({ payload: { state: 'new' } })
+    channel.emit({ state: 'new' })
     initial.reject(new Error('stale read failed'))
     await initial.promise.catch(() => undefined)
     await Promise.resolve()
@@ -127,60 +138,81 @@ describe('snapshot observation through the Tauri adapter', () => {
   })
 
   it('ignores an in-flight snapshot after unmount', async () => {
+    const channel = createMockChannel()
     const initial = deferred<unknown>()
-    const stopNative = vi.fn()
-    listen.mockResolvedValue(stopNative)
-    invoke.mockReturnValue(initial.promise)
+    channel.invoke.mockReturnValue(initial.promise)
     const onSnapshot = vi.fn()
     const stop = observeSnapshot({
-      read: () => windowsApi.getSettingsSnapshot(),
-      subscribe: (listener) => windowsApi.onSettingsChanged(listener),
+      read: () => channel.invoke(),
+      subscribe: (listener) => channel.subscribe(listener),
       onSnapshot,
     })
     await vi.waitFor(() => {
-      expect(invoke).toHaveBeenCalledOnce()
+      expect(channel.invoke).toHaveBeenCalledOnce()
     })
     stop()
     initial.resolve({ state: 'late' })
     await initial.promise
     await Promise.resolve()
     expect(onSnapshot).not.toHaveBeenCalled()
-    expect(stopNative).toHaveBeenCalledOnce()
+    expect(channel.stopNative).toHaveBeenCalledOnce()
   })
 
   it('reports a subscription failure without issuing a snapshot request', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const channel = createMockChannel()
     const error = new Error('registration failed')
-    listen.mockRejectedValue(error)
     const onError = vi.fn()
     observeSnapshot({
-      read: () => windowsApi.getSettingsSnapshot(),
-      subscribe: (listener) => windowsApi.onSettingsChanged(listener),
+      read: () => channel.invoke(),
+      subscribe: (listener) => channel.subscribe(listener, Promise.reject(error)),
       onSnapshot: vi.fn(),
       onError,
     })
     await vi.waitFor(() => {
       expect(onError).toHaveBeenCalledWith(error)
     })
-    expect(invoke).not.toHaveBeenCalled()
+    expect(channel.invoke).not.toHaveBeenCalled()
+  })
+
+  it('supports plain function subscriptions without a ready property (contextBridge)', async () => {
+    let emit: ((value: unknown) => void) | undefined
+    const stopSpy = vi.fn()
+    const onSnapshot = vi.fn()
+    const stop = observeSnapshot<unknown>({
+      read: () => Promise.resolve({ state: 'initial' }),
+      subscribe: (listener) => {
+        emit = listener
+        return () => {
+          stopSpy()
+        }
+      },
+      onSnapshot,
+    })
+    await vi.waitFor(() => {
+      expect(onSnapshot).toHaveBeenCalledWith({ state: 'initial' }, 'initial')
+    })
+    emit?.({ state: 'live' })
+    expect(onSnapshot).toHaveBeenLastCalledWith({ state: 'live' }, 'event')
+    stop()
+    expect(stopSpy).toHaveBeenCalledOnce()
   })
 
   it('reports an initial read failure and still accepts later events', async () => {
+    const channel = createMockChannel()
     const error = new Error('read failed')
-    listen.mockResolvedValue(vi.fn())
-    invoke.mockRejectedValue(error)
+    channel.invoke.mockRejectedValue(error)
     const onSnapshot = vi.fn()
     const onError = vi.fn()
     const stop = observeSnapshot({
-      read: () => windowsApi.getSettingsSnapshot(),
-      subscribe: (listener) => windowsApi.onSettingsChanged(listener),
+      read: () => channel.invoke(),
+      subscribe: (listener) => channel.subscribe(listener),
       onSnapshot,
       onError,
     })
     await vi.waitFor(() => {
       expect(onError).toHaveBeenCalledWith(error)
     })
-    listen.mock.calls[0]?.[1]({ payload: { state: 'recovered' } })
+    channel.emit({ state: 'recovered' })
     expect(onSnapshot).toHaveBeenCalledWith({ state: 'recovered' }, 'event')
     stop()
   })

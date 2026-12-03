@@ -17,7 +17,6 @@ export default defineConfig(
     '**/obj/**',
     '**/out/**',
     'target/**',
-    'apps/desktop/src-tauri/gen/**',
   ]),
   {
     files: ['**/*.{js,mjs,cjs}'],

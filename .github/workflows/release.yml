@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   audit:
-    name: Audit release metadata and shared shell
+    name: Audit release metadata and desktop shell
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.metadata.outputs.version }}
@@ -46,35 +46,7 @@ jobs:
         id: metadata
         run: pnpm release:inspect -- --github-output "$GITHUB_OUTPUT"
 
-      - name: Require a new release and matching baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ steps.metadata.outputs.version }}
-        shell: bash
-        run: |
-          remote_tag="$(git ls-remote origin "refs/tags/$RELEASE_TAG")"
-          if [ -n "$remote_tag" ]; then
-            git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-            target="$(git rev-list -n 1 "$RELEASE_TAG")"
-            if [ "$target" != "$GITHUB_SHA" ]; then
-              echo "Tag $RELEASE_TAG points to $target instead of $GITHUB_SHA."
-              exit 1
-            fi
-          fi
-          existing="$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,targetCommitish 2>/dev/null || true)"
-          if [ -n "$existing" ]; then
-            is_draft="$(printf '%s' "$existing" | jq -r '.isDraft')"
-            is_prerelease="$(printf '%s' "$existing" | jq -r '.isPrerelease')"
-            target="$(printf '%s' "$existing" | jq -r '.targetCommitish')"
-            if [ "$is_draft" != "true" ] || [ "$is_prerelease" != "${{ steps.metadata.outputs.prerelease }}" ] || [ "$target" != "$GITHUB_SHA" ]; then
-              echo "Release $RELEASE_TAG already exists or targets a different commit."
-              exit 1
-            fi
-          fi
-          latest_tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
-          node ./scripts/release-metadata.mjs baseline --latest-tag "$latest_tag"
-
-      - name: Verify shared shell
+      - name: Verify desktop shell
         run: |
           pnpm check
           pnpm test:shared
@@ -113,46 +85,25 @@ jobs:
         shell: pwsh
         run: rustup show active-toolchain
 
-      - name: Restore Rust dependency cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: windows-native
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Prepare native release payload
-        run: pnpm --filter @lumiere/desktop build:native
-
-      - name: Verify Rust workspace
+      - name: Verify and build Rust capture Host
         shell: bash
         run: |
           cargo fmt --all -- --check
-          cargo clippy --locked --workspace --all-targets --features lumiere-desktop/custom-protocol -- -D warnings
-          cargo test --locked --workspace --features lumiere-desktop/custom-protocol
-          cargo build --locked -p lumiere-windows-host
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+          cargo build --locked --release -p lumiere-windows-host
           node scripts/verify-rust-protocol.mjs
 
-      - name: Build Windows installer and signed updater metadata
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        shell: pwsh
-        run: |
-          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Tauri updater signing key is required.' }
-          pnpm package:windows build-installer
-
-      - name: Verify updater signatures against the embedded public key
-        shell: pwsh
-        run: cargo test --locked --workspace --features lumiere-desktop/custom-protocol official_updater_accepts_signed_bytes_and_rejects_tampering -- --ignored --nocapture
+      - name: Build Windows Electron NSIS installer
+        run: pnpm package:windows
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: |
-            artifacts/windows/release/Lumiere-Setup-*-x64.exe
-            artifacts/windows/release/latest.yml
-            artifacts/windows/release/latest.json
-            artifacts/windows/release/*.exe.sig
+            artifacts/release/Lumiere-Setup-*-x64.exe
+            artifacts/release/latest.yml
           if-no-files-found: error
 
   publish:
@@ -194,7 +145,7 @@ jobs:
       - name: Generate unified checksum manifest
         run: node ./scripts/release-metadata.mjs checksums --directory artifacts/publish --output artifacts/publish/SHA256SUMS
 
-      - name: Create or recover draft release
+      - name: Create and publish release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: v${{ needs.audit.outputs.version }}
@@ -202,51 +153,10 @@ jobs:
           RELEASE_PRERELEASE: ${{ needs.audit.outputs.prerelease }}
         shell: bash
         run: |
-          remote_tag="$(git ls-remote origin "refs/tags/$RELEASE_TAG")"
-          if [ -n "$remote_tag" ]; then
-            git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-            target="$(git rev-list -n 1 "$RELEASE_TAG")"
-            if [ "$target" != "$GITHUB_SHA" ]; then
-              echo "Tag $RELEASE_TAG points to $target instead of $GITHUB_SHA."
-              exit 1
-            fi
-          fi
-
-          existing="$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,targetCommitish 2>/dev/null || true)"
-          if [ -n "$existing" ]; then
-            is_draft="$(printf '%s' "$existing" | jq -r '.isDraft')"
-            is_prerelease="$(printf '%s' "$existing" | jq -r '.isPrerelease')"
-            target="$(printf '%s' "$existing" | jq -r '.targetCommitish')"
-            if [ "$is_draft" != "true" ] || [ "$is_prerelease" != "$RELEASE_PRERELEASE" ] || [ "$target" != "$GITHUB_SHA" ]; then
-              echo "Release $RELEASE_TAG is public or targets a different commit."
-              exit 1
-            fi
-            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file artifacts/metadata/release-notes.md --draft
-            gh release upload "$RELEASE_TAG" artifacts/publish/* --clobber
-          else
-            flags=(--draft)
-            if [ "$RELEASE_PRERELEASE" = "true" ]; then
-              flags+=(--prerelease --latest=false)
-            fi
-            gh release create "$RELEASE_TAG" artifacts/publish/* "${flags[@]}" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes-file artifacts/metadata/release-notes.md
-          fi
-
-      - name: Verify and publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ needs.audit.outputs.version }}
-          RELEASE_PRERELEASE: ${{ needs.audit.outputs.prerelease }}
-        shell: bash
-        run: |
-          expected="$(find artifacts/publish -maxdepth 1 -type f -printf '%f\n' | sort)"
-          actual="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | sort)"
-          if [ "$actual" != "$expected" ]; then
-            echo "Published asset set does not match the staged release set."
-            diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true
-            exit 1
-          fi
+          flags=()
           if [ "$RELEASE_PRERELEASE" = "true" ]; then
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+            flags+=(--prerelease --latest=false)
           else
-            gh release edit "$RELEASE_TAG" --draft=false --latest
+            flags+=(--latest)
           fi
+          gh release create "$RELEASE_TAG" artifacts/publish/* "${flags[@]}" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes-file artifacts/metadata/release-notes.md

@@ -4,12 +4,15 @@
   "private": true,
   "productName": "Lumiere",
   "description": "Windows Lumiere desktop shell",
+  "main": "./out/main/index.js",
   "scripts": {
-    "build": "vite build --config vite.tauri.config.ts",
-    "build:native": "node ../../scripts/package-windows.mjs prepare-release",
+    "build": "electron-vite build",
     "check": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "dev": "cargo build --locked -p lumiere-windows-host && tauri dev --config src-tauri/tauri.dev.conf.json",
-    "start": "../../target/release/Lumiere.exe",
+    "dev": "electron-vite dev",
+    "package:mac": "swift build -c release --package-path ../../hosts/macos && electron-vite build && electron-builder --mac dmg --arm64",
+    "package:win": "electron-vite build && electron-builder --win nsis --x64",
+    "preview": "electron-vite preview",
+    "start": "electron-vite preview",
     "test": "pnpm test:shared",
     "test:shared": "vitest run --config vitest.shared.config.ts",
     "ui:add": "shadcn add",
@@ -18,17 +21,19 @@
     "ui:view": "shadcn view"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.11.1"
+    "electron-updater": "6.8.11"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
-    "@tauri-apps/cli": "2.12.1",
     "@types/node": "26.2.0",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
     "@vitejs/plugin-react": "5.2.0",
     "ajv": "8.17.1",
     "clsx": "2.1.1",
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
     "motion": "13.1.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
