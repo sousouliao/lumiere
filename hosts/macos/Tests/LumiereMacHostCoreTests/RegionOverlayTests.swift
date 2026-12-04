@@ -232,6 +232,74 @@ func offscreenCompositorKeepsOverlappingSpotlightsBrightAndRendersVectorStrokes(
   #expect(centerPixel.b == 255)
 }
 
+@Test
+func overlayDrawTopHintAndSizeBadgeRenderWithoutCrashing() throws {
+  let width = 800
+  let height = 400
+  let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+
+  func renderState(_ state: RegionRenderer.OverlayRenderState) throws -> RGBA8Buffer {
+    let ctx = try #require(
+      CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: width * 4,
+        space: RegionTheme.srgbColorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    )
+    // Flip to match NativeRegionSelectionView coordinate space (+y down).
+    ctx.translateBy(x: 0, y: CGFloat(height))
+    ctx.scaleBy(x: 1, y: -1)
+
+    RegionRenderer.drawOverlayWithAppKitContext(in: ctx, state: state)
+
+    let image = try #require(ctx.makeImage())
+    return try #require(readRGBA8Pixels(from: image))
+  }
+
+  let emptyStore = AnnotationStore()
+  let toolbarState = ToolbarState()
+
+  // Hovered window top hint renders centered near y = 18.
+  let hoverPixels = try renderState(
+    .init(
+      bounds: bounds,
+      logicalSize: LogicalSize(width: 800, height: 400),
+      pointer: CGPoint(x: 200, y: 200),
+      hoveredWindow: CGRect(x: 100, y: 80, width: 320, height: 220),
+      selection: nil,
+      isSelectionReady: false,
+      store: emptyStore,
+      draftAnnotation: nil,
+      toolbarState: toolbarState,
+      toolbarLayout: nil
+    )
+  )
+  let topCenter = hoverPixels.pixel(x: 400, y: 28)
+  #expect(topCenter.a > 0)
+
+  // Invalid tiny selection renders segmented size + "Too small" badge.
+  let invalidPixels = try renderState(
+    .init(
+      bounds: bounds,
+      logicalSize: LogicalSize(width: 800, height: 400),
+      pointer: nil,
+      hoveredWindow: nil,
+      selection: CGRect(x: 120, y: 120, width: 16, height: 12),
+      isSelectionReady: false,
+      store: emptyStore,
+      draftAnnotation: nil,
+      toolbarState: toolbarState,
+      toolbarLayout: nil
+    )
+  )
+  let badgePixel = invalidPixels.pixel(x: 130, y: 100)
+  #expect(badgePixel.a > 0)
+}
+
 // MARK: - Pixel Test Helpers
 
 private struct RGBA8Buffer {

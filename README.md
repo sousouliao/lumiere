@@ -25,7 +25,9 @@ boundaries, `CURRENT.md` owns the frontier, and Git owns history.
 
 ## Platform
 
-`Electron` · `React` · `TypeScript` · `Rust` · `WGC/D3D11/DXGI` · `Swift / ScreenCaptureKit (macOS local)`
+- **Desktop shell**: Electron, React, TypeScript
+- **Windows host**: Rust (`WGC` / `D3D11` / `DXGI`)
+- **macOS host (local)**: Swift (`ScreenCaptureKit`)
 
 ## Install on Windows
 

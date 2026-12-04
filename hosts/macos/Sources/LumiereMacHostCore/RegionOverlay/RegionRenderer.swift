@@ -19,6 +19,13 @@ enum RegionRenderer {
 
   // MARK: - Live Overlay Rendering
 
+  static func drawOverlayWithAppKitContext(in ctx: CGContext, state: OverlayRenderState) {
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+    drawOverlay(in: ctx, state: state)
+    NSGraphicsContext.restoreGraphicsState()
+  }
+
   static func drawOverlay(in ctx: CGContext, state: OverlayRenderState) {
     if let selection = state.selection, selection.width > 0, selection.height > 0 {
       drawOuterDim(in: ctx, bounds: state.bounds, cutout: selection)
@@ -73,13 +80,17 @@ enum RegionRenderer {
       if let pointer = state.pointer {
         drawCrosshair(in: ctx, at: pointer, bounds: state.bounds)
       }
-      drawTopHint(
-        state.hoveredWindow != nil
-          ? "Click to lock window · Drag to select · Esc cancels"
-          : "Drag to select · Esc cancels",
-        in: ctx,
-        bounds: state.bounds
-      )
+      let hintSegments: [PillSegment] = state.hoveredWindow != nil
+        ? [
+          .text("Click to lock window", color: RegionTheme.textPrimary),
+          .text("Drag to select", color: RegionTheme.textPrimary),
+          .keyShortcut(key: "Esc", label: "Cancel"),
+        ]
+        : [
+          .text("Drag to select", color: RegionTheme.textPrimary),
+          .keyShortcut(key: "Esc", label: "Cancel"),
+        ]
+      drawTopHint(hintSegments, in: ctx, bounds: state.bounds)
     }
   }
 
@@ -386,6 +397,11 @@ enum RegionRenderer {
     ctx.strokeEllipse(in: box)
   }
 
+  private enum PillSegment {
+    case text(String, color: CGColor)
+    case keyShortcut(key: String, label: String)
+  }
+
   private static func drawSizeBadge(
     in ctx: CGContext,
     rect: CGRect,
@@ -396,68 +412,243 @@ enum RegionRenderer {
     guard bounds.width > 0, bounds.height > 0 else { return }
     let w = Int((rect.width * logicalSize.width / bounds.width).rounded())
     let h = Int((rect.height * logicalSize.height / bounds.height).rounded())
-    let label = "\(w) × \(h)" as NSString
+    let tone = isValid ? RegionTheme.textPrimary : RegionTheme.caution
+    var segments: [PillSegment] = [.text("\(w) × \(h)", color: tone)]
+    if !isValid {
+      segments.append(.text("Too small", color: tone))
+    }
 
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
-      .foregroundColor: RegionTheme.nsColor(isValid ? RegionTheme.textPrimary : RegionTheme.caution),
-    ]
-    let textSize = label.size(withAttributes: attributes)
-    let padX: CGFloat = 8
-    let padY: CGFloat = 4
-    let pillWidth = textSize.width + padX * 2
-    let pillHeight = textSize.height + padY * 2
+    let pill = measurePill(
+      segments: segments,
+      font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
+      padX: 8,
+      padY: 4,
+      dividerGap: 8
+    )
 
-    let preferredX = min(max(rect.minX, bounds.minX + 8), bounds.maxX - pillWidth - 8)
+    let preferredX = min(max(rect.minX, bounds.minX + 8), bounds.maxX - pill.size.width - 8)
     let preferredY: CGFloat
-    if rect.minY - pillHeight - 8 >= bounds.minY + 8 {
-      preferredY = rect.minY - pillHeight - 8
-    } else if rect.maxY + 8 + pillHeight <= bounds.maxY - 8 {
+    if rect.minY - pill.size.height - 8 >= bounds.minY + 8 {
+      preferredY = rect.minY - pill.size.height - 8
+    } else if rect.maxY + 8 + pill.size.height <= bounds.maxY - 8 {
       preferredY = rect.maxY + 8
     } else {
       preferredY = rect.minY + 8
     }
 
-    let pillRect = CGRect(x: preferredX, y: preferredY, width: pillWidth, height: pillHeight)
-    ctx.saveGState()
-    ctx.addPath(CGPath(roundedRect: pillRect, cornerWidth: 6, cornerHeight: 6, transform: nil))
-    ctx.setFillColor(RegionTheme.badgeBackground)
-    ctx.fillPath()
-    ctx.addPath(CGPath(roundedRect: pillRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil))
-    ctx.setStrokeColor(RegionTheme.borderDefault)
-    ctx.setLineWidth(1)
-    ctx.strokePath()
-    ctx.restoreGState()
-
-    label.draw(at: CGPoint(x: pillRect.minX + padX, y: pillRect.minY + padY), withAttributes: attributes)
+    drawMeasuredPill(
+      pill,
+      in: ctx,
+      frame: CGRect(origin: CGPoint(x: preferredX, y: preferredY), size: pill.size),
+      radius: 6,
+      dividerInsetY: 5
+    )
   }
 
-  private static func drawTopHint(_ text: String, in ctx: CGContext, bounds: CGRect) {
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-      .foregroundColor: RegionTheme.nsColor(RegionTheme.textPrimary),
-    ]
-    let nsText = text as NSString
-    let textSize = nsText.size(withAttributes: attributes)
-    let padX: CGFloat = 12
-    let padY: CGFloat = 6
-    let pillRect = CGRect(
-      x: bounds.midX - (textSize.width + padX * 2) * 0.5,
+  private static func drawTopHint(_ segments: [PillSegment], in ctx: CGContext, bounds: CGRect) {
+    let pill = measurePill(
+      segments: segments,
+      font: NSFont.systemFont(ofSize: 12, weight: .medium),
+      padX: 12,
+      padY: 6,
+      dividerGap: 10
+    )
+    let frame = CGRect(
+      x: bounds.midX - pill.size.width * 0.5,
       y: bounds.minY + 18,
-      width: textSize.width + padX * 2,
-      height: textSize.height + padY * 2
+      width: pill.size.width,
+      height: pill.size.height
+    )
+    drawMeasuredPill(pill, in: ctx, frame: frame, radius: 8, dividerInsetY: 6)
+  }
+
+  private enum MeasuredPillItem {
+    case text(NSString, [NSAttributedString.Key: Any], CGSize)
+    case keyShortcut(
+      key: NSString,
+      keyAttrs: [NSAttributedString.Key: Any],
+      keySize: CGSize,
+      capSize: CGSize,
+      label: NSString,
+      labelAttrs: [NSAttributedString.Key: Any],
+      labelSize: CGSize,
+      gap: CGFloat
     )
 
+    var width: CGFloat {
+      switch self {
+      case .text(_, _, let size):
+        return ceil(size.width)
+      case .keyShortcut(_, _, _, let capSize, _, _, let labelSize, let gap):
+        return capSize.width + gap + ceil(labelSize.width)
+      }
+    }
+
+    var height: CGFloat {
+      switch self {
+      case .text(_, _, let size):
+        return ceil(size.height)
+      case .keyShortcut(_, _, _, let capSize, _, _, let labelSize, _):
+        return max(capSize.height, ceil(labelSize.height))
+      }
+    }
+  }
+
+  private struct MeasuredPill {
+    let items: [MeasuredPillItem]
+    let size: CGSize
+    let padX: CGFloat
+    let dividerGap: CGFloat
+  }
+
+  private static func measurePill(
+    segments: [PillSegment],
+    font: NSFont,
+    padX: CGFloat,
+    padY: CGFloat,
+    dividerGap: CGFloat
+  ) -> MeasuredPill {
+    let keyFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+    var items: [MeasuredPillItem] = []
+    var contentWidth: CGFloat = 0
+    var contentHeight: CGFloat = 0
+
+    for (index, segment) in segments.enumerated() {
+      if index > 0 {
+        contentWidth += dividerGap * 2 + 1
+      }
+      let item: MeasuredPillItem
+      switch segment {
+      case .text(let string, let color):
+        let nsString = string as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+          .font: font,
+          .foregroundColor: RegionTheme.nsColor(color),
+        ]
+        let size = nsString.size(withAttributes: attrs)
+        item = .text(nsString, attrs, size)
+
+      case .keyShortcut(let key, let label):
+        let nsKey = key as NSString
+        let keyAttrs: [NSAttributedString.Key: Any] = [
+          .font: keyFont,
+          .foregroundColor: RegionTheme.nsColor(RegionTheme.textPrimary),
+        ]
+        let keySize = nsKey.size(withAttributes: keyAttrs)
+        let capSize = CGSize(width: ceil(keySize.width) + 10, height: ceil(keySize.height) + 4)
+
+        let nsLabel = label as NSString
+        let labelAttrs: [NSAttributedString.Key: Any] = [
+          .font: font,
+          .foregroundColor: RegionTheme.nsColor(RegionTheme.textSecondary),
+        ]
+        let labelSize = nsLabel.size(withAttributes: labelAttrs)
+        item = .keyShortcut(
+          key: nsKey,
+          keyAttrs: keyAttrs,
+          keySize: keySize,
+          capSize: capSize,
+          label: nsLabel,
+          labelAttrs: labelAttrs,
+          labelSize: labelSize,
+          gap: 6
+        )
+      }
+      items.append(item)
+      contentWidth += item.width
+      contentHeight = max(contentHeight, item.height)
+    }
+
+    return MeasuredPill(
+      items: items,
+      size: CGSize(width: contentWidth + padX * 2, height: contentHeight + padY * 2),
+      padX: padX,
+      dividerGap: dividerGap
+    )
+  }
+
+  private static func drawMeasuredPill(
+    _ pill: MeasuredPill,
+    in ctx: CGContext,
+    frame: CGRect,
+    radius: CGFloat,
+    dividerInsetY: CGFloat
+  ) {
     ctx.saveGState()
-    ctx.addPath(CGPath(roundedRect: pillRect, cornerWidth: 8, cornerHeight: 8, transform: nil))
+    ctx.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
     ctx.setFillColor(RegionTheme.badgeBackground)
     ctx.fillPath()
-    ctx.addPath(CGPath(roundedRect: pillRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 7.5, cornerHeight: 7.5, transform: nil))
+    ctx.addPath(
+      CGPath(
+        roundedRect: frame.insetBy(dx: 0.5, dy: 0.5),
+        cornerWidth: max(0, radius - 0.5),
+        cornerHeight: max(0, radius - 0.5),
+        transform: nil
+      )
+    )
     ctx.setStrokeColor(RegionTheme.borderDefault)
     ctx.setLineWidth(1)
     ctx.strokePath()
     ctx.restoreGState()
 
-    nsText.draw(at: CGPoint(x: pillRect.minX + padX, y: pillRect.minY + padY), withAttributes: attributes)
+    var cursorX = frame.minX + pill.padX
+    let midY = frame.midY
+
+    for (index, item) in pill.items.enumerated() {
+      if index > 0 {
+        let dividerX = floor(cursorX + pill.dividerGap) + 0.5
+        ctx.saveGState()
+        ctx.setStrokeColor(RegionTheme.borderDefault)
+        ctx.setLineWidth(1)
+        ctx.move(to: CGPoint(x: dividerX, y: frame.minY + dividerInsetY))
+        ctx.addLine(to: CGPoint(x: dividerX, y: frame.maxY - dividerInsetY))
+        ctx.strokePath()
+        ctx.restoreGState()
+        cursorX += pill.dividerGap * 2 + 1
+      }
+
+      switch item {
+      case .text(let nsString, let attrs, let size):
+        nsString.draw(
+          at: CGPoint(x: cursorX, y: midY - size.height * 0.5),
+          withAttributes: attrs
+        )
+
+      case .keyShortcut(let key, let keyAttrs, let keySize, let capSize, let label, let labelAttrs, let labelSize, let gap):
+        let capRect = CGRect(
+          x: cursorX,
+          y: midY - capSize.height * 0.5,
+          width: capSize.width,
+          height: capSize.height
+        )
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: capRect, cornerWidth: 4, cornerHeight: 4, transform: nil))
+        ctx.setFillColor(RegionTheme.subbarBackground)
+        ctx.fillPath()
+        ctx.addPath(
+          CGPath(
+            roundedRect: capRect.insetBy(dx: 0.5, dy: 0.5),
+            cornerWidth: 3.5,
+            cornerHeight: 3.5,
+            transform: nil
+          )
+        )
+        ctx.setStrokeColor(RegionTheme.borderDefault)
+        ctx.setLineWidth(1)
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        key.draw(
+          at: CGPoint(x: capRect.minX + (capSize.width - keySize.width) * 0.5, y: midY - keySize.height * 0.5),
+          withAttributes: keyAttrs
+        )
+        label.draw(
+          at: CGPoint(x: capRect.maxX + gap, y: midY - labelSize.height * 0.5),
+          withAttributes: labelAttrs
+        )
+      }
+
+      cursorX += item.width
+    }
   }
 }

@@ -36,6 +36,7 @@ pub(super) struct Presenter {
     text_factory: IDWriteFactory,
     text: IDWriteTextFormat,
     status_text: IDWriteTextFormat,
+    key_text: IDWriteTextFormat,
     resources: RenderResources,
     scale: f32,
     width: f32,
@@ -100,6 +101,7 @@ impl Presenter {
             let text_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let text = text_format(&text_factory, 11.0 * scale, DWRITE_FONT_WEIGHT_NORMAL)?;
             let status_text = text_format(&text_factory, 12.0 * scale, DWRITE_FONT_WEIGHT_MEDIUM)?;
+            let key_text = text_format(&text_factory, 10.0 * scale, DWRITE_FONT_WEIGHT_MEDIUM)?;
             let resources = RenderResources::new(&context, white_scale, false)?;
             Ok(Self {
                 swap,
@@ -110,6 +112,7 @@ impl Presenter {
                 text_factory,
                 text,
                 status_text,
+                key_text,
                 resources,
                 scale,
                 width: width as f32,
@@ -153,20 +156,34 @@ impl Presenter {
         let valid = selection.is_some_and(|r| r.is_valid_selection(f64::from(scale)));
         let hint = (!capturing && !ready)
             .then(|| {
+                let mut segments = Vec::with_capacity(3);
+                if selection.is_none() {
+                    segments.push(PillSegment::Text("Drag to select", PillTone::Primary));
+                } else if phase == Phase::Hover {
+                    segments.push(PillSegment::Text("Click to annotate", PillTone::Primary));
+                    segments.push(PillSegment::Text(
+                        "Double-click to capture",
+                        PillTone::Primary,
+                    ));
+                } else if valid {
+                    segments.push(PillSegment::Text("Release to annotate", PillTone::Primary));
+                } else {
+                    segments.push(PillSegment::Text("Keep dragging", PillTone::Primary));
+                }
+                segments.push(PillSegment::KeyShortcut {
+                    key: "Esc",
+                    label: "Cancel",
+                });
                 self.pill(
-                    if selection.is_none() {
-                        "Drag to select · Esc cancels"
-                    } else if phase == Phase::Hover {
-                        "Click to annotate · Double-click to capture · Esc cancels"
-                    } else if valid {
-                        "Release to annotate · Esc cancels"
-                    } else {
-                        "Keep dragging · Esc cancels"
-                    },
+                    &segments,
                     &self.text,
-                    (12.0, 7.0),
-                    7.0,
-                    false,
+                    PillStyle {
+                        padding: (12.0, 6.0),
+                        radius: 8.0,
+                        divider_gap: 10.0,
+                        divider_inset: 6.0,
+                        dot: false,
+                    },
                 )
             })
             .transpose()?;
@@ -176,29 +193,53 @@ impl Presenter {
                     (f64::from(self.width), f64::from(self.height)),
                     (self.width as u32, self.height as u32),
                 );
-                let label = if capturing {
-                    "Capturing…".to_owned()
+                if capturing {
+                    self.pill(
+                        &[PillSegment::Text("Capturing…", PillTone::Primary)],
+                        &self.status_text,
+                        PillStyle {
+                            padding: (10.0, 7.0),
+                            radius: 7.0,
+                            divider_gap: 0.0,
+                            divider_inset: 0.0,
+                            dot: true,
+                        },
+                    )
                 } else if let Some(crop) = crop {
-                    format!(
-                        "{} × {}{}",
-                        crop.width,
-                        crop.height,
-                        if valid { "" } else { " · too small" }
+                    let size_label = format!("{} × {}", crop.width, crop.height);
+                    let tone = if valid {
+                        PillTone::Primary
+                    } else {
+                        PillTone::Caution
+                    };
+                    let mut segments = vec![PillSegment::Text(&size_label, tone)];
+                    if !valid {
+                        segments.push(PillSegment::Text("Too small", PillTone::Caution));
+                    }
+                    self.pill(
+                        &segments,
+                        &self.text,
+                        PillStyle {
+                            padding: (8.0, 5.0),
+                            radius: 6.0,
+                            divider_gap: 8.0,
+                            divider_inset: 5.0,
+                            dot: false,
+                        },
                     )
                 } else {
-                    "Too small".to_owned()
-                };
-                self.pill(
-                    &label,
-                    if capturing {
-                        &self.status_text
-                    } else {
-                        &self.text
-                    },
-                    if capturing { (10.0, 7.0) } else { (8.0, 5.0) },
-                    if capturing { 7.0 } else { 6.0 },
-                    capturing,
-                )
+                    self.pill(
+                        &[PillSegment::Text("Too small", PillTone::Caution)],
+                        &self.text,
+                        PillStyle {
+                            padding: (8.0, 5.0),
+                            radius: 6.0,
+                            divider_gap: 0.0,
+                            divider_inset: 0.0,
+                            dot: false,
+                        },
+                    )
+                }
             })
             .transpose()?;
 
@@ -320,16 +361,7 @@ impl Presenter {
                                 (r.top as f32 - 8.0 * scale - pill.height).max(0.0)
                             }
                         };
-                        self.draw_pill(
-                            pill,
-                            (x, y),
-                            if valid {
-                                &self.resources.text_primary
-                            } else {
-                                &self.resources.caution
-                            },
-                            capturing,
-                        );
+                        self.draw_pill(pill, (x, y), capturing);
                     }
                 }
 
@@ -340,7 +372,6 @@ impl Presenter {
                             ((self.width - hint.width) / 2.0).max(0.0),
                             (self.height - 16.0 * scale - hint.height).max(0.0),
                         ),
-                        &self.resources.text_secondary,
                         false,
                     );
                 }
@@ -373,6 +404,8 @@ impl Presenter {
             self.text = text_format(&self.text_factory, 11.0 * scale, DWRITE_FONT_WEIGHT_NORMAL)?;
             self.status_text =
                 text_format(&self.text_factory, 12.0 * scale, DWRITE_FONT_WEIGHT_MEDIUM)?;
+            self.key_text =
+                text_format(&self.text_factory, 10.0 * scale, DWRITE_FONT_WEIGHT_MEDIUM)?;
             self.scale = scale;
         }
         self.resources.update_white_scale(white_scale)?;
@@ -380,42 +413,103 @@ impl Presenter {
         Ok(())
     }
 
-    fn pill(
+    fn measure_text(
         &self,
-        label: &str,
+        text: &str,
         format: &IDWriteTextFormat,
-        padding: (f32, f32),
-        radius: f32,
-        dot: bool,
-    ) -> Result<Pill> {
-        let label: Vec<u16> = label.encode_utf16().collect();
-        let (padding_x, padding_y) = (padding.0 * self.scale, padding.1 * self.scale);
+    ) -> Result<(IDWriteTextLayout, f32, f32)> {
+        let utf16: Vec<u16> = text.encode_utf16().collect();
         // SAFETY: Text/layout resources are worker-owned; input lives through layout creation.
         unsafe {
             let layout =
                 self.text_factory
-                    .CreateTextLayout(&label, format, self.width, self.height)?;
+                    .CreateTextLayout(&utf16, format, self.width, self.height)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
-            Ok(Pill {
-                width: metrics.widthIncludingTrailingWhitespace.ceil()
-                    + padding_x * 2.0
-                    + if dot { 17.0 * self.scale } else { 0.0 },
-                height: metrics.height.ceil() + padding_y * 2.0,
+            Ok((
                 layout,
-                padding: (padding_x, padding_y),
-                radius: radius * self.scale,
-            })
+                metrics.widthIncludingTrailingWhitespace.ceil(),
+                metrics.height.ceil(),
+            ))
         }
     }
 
-    fn draw_pill(
+    fn pill(
         &self,
-        pill: &Pill,
-        position: (f32, f32),
-        brush: &ID2D1SolidColorBrush,
-        dot: bool,
-    ) {
+        segments: &[PillSegment<'_>],
+        format: &IDWriteTextFormat,
+        style: PillStyle,
+    ) -> Result<Pill> {
+        let (padding_x, padding_y) = (style.padding.0 * self.scale, style.padding.1 * self.scale);
+        let divider_gap = style.divider_gap * self.scale;
+        let divider_inset = style.divider_inset * self.scale;
+        let cap_pad_x = 5.0 * self.scale;
+        let cap_pad_y = 2.0 * self.scale;
+        let key_gap = 6.0 * self.scale;
+
+        let mut measured = Vec::with_capacity(segments.len());
+        let mut content_width = 0.0f32;
+        let mut content_height = 0.0f32;
+
+        for (index, segment) in segments.iter().enumerate() {
+            if index > 0 {
+                content_width += divider_gap * 2.0 + self.scale;
+            }
+            match *segment {
+                PillSegment::Text(label, tone) => {
+                    let (layout, width, height) = self.measure_text(label, format)?;
+                    content_width += width;
+                    content_height = content_height.max(height);
+                    measured.push(MeasuredSegment::Text {
+                        layout,
+                        width,
+                        height,
+                        tone,
+                    });
+                }
+                PillSegment::KeyShortcut { key, label } => {
+                    let (key_layout, key_w, key_h) = self.measure_text(key, &self.key_text)?;
+                    let (label_layout, label_w, label_h) = self.measure_text(label, format)?;
+                    let cap_w = key_w + cap_pad_x * 2.0;
+                    let cap_h = key_h + cap_pad_y * 2.0;
+                    let seg_w = cap_w + key_gap + label_w;
+                    let seg_h = cap_h.max(label_h);
+                    content_width += seg_w;
+                    content_height = content_height.max(seg_h);
+                    measured.push(MeasuredSegment::KeyShortcut {
+                        key_layout,
+                        key_size: (key_w, key_h),
+                        cap_size: (cap_w, cap_h),
+                        label_layout,
+                        label_height: label_h,
+                        gap: key_gap,
+                        width: seg_w,
+                    });
+                }
+            }
+        }
+
+        Ok(Pill {
+            segments: measured,
+            width: content_width
+                + padding_x * 2.0
+                + if style.dot { 17.0 * self.scale } else { 0.0 },
+            height: content_height + padding_y * 2.0,
+            padding: (padding_x, padding_y),
+            radius: style.radius * self.scale,
+            divider_gap,
+            divider_inset,
+        })
+    }
+
+    fn tone_brush(&self, tone: PillTone) -> &ID2D1SolidColorBrush {
+        match tone {
+            PillTone::Primary => &self.resources.text_primary,
+            PillTone::Caution => &self.resources.caution,
+        }
+    }
+
+    fn draw_pill(&self, pill: &Pill, position: (f32, f32), dot: bool) {
         // SAFETY: Called only inside the worker's BeginDraw/EndDraw pair with owned resources.
         unsafe {
             let (x, y) = position;
@@ -445,15 +539,97 @@ impl Presenter {
                     &self.resources.accent_base,
                 );
             }
-            self.context.DrawTextLayout(
-                Vector2 {
-                    X: x + pill.padding.0 + if dot { 15.0 * self.scale } else { 0.0 },
-                    Y: y + pill.padding.1,
-                },
-                &pill.layout,
-                brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            );
+
+            let mid_y = y + pill.height / 2.0;
+            let mut cursor_x = x + pill.padding.0 + if dot { 15.0 * self.scale } else { 0.0 };
+
+            for (index, segment) in pill.segments.iter().enumerate() {
+                if index > 0 {
+                    let divider_x = cursor_x + pill.divider_gap + self.scale * 0.5;
+                    self.context.DrawLine(
+                        Vector2 {
+                            X: divider_x,
+                            Y: y + pill.divider_inset,
+                        },
+                        Vector2 {
+                            X: divider_x,
+                            Y: y + pill.height - pill.divider_inset,
+                        },
+                        &self.resources.border_default,
+                        self.scale,
+                        None,
+                    );
+                    cursor_x += pill.divider_gap * 2.0 + self.scale;
+                }
+
+                match segment {
+                    MeasuredSegment::Text {
+                        layout,
+                        width,
+                        height,
+                        tone,
+                    } => {
+                        self.context.DrawTextLayout(
+                            Vector2 {
+                                X: cursor_x,
+                                Y: mid_y - height / 2.0,
+                            },
+                            layout,
+                            self.tone_brush(*tone),
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        );
+                        cursor_x += width;
+                    }
+                    MeasuredSegment::KeyShortcut {
+                        key_layout,
+                        key_size,
+                        cap_size,
+                        label_layout,
+                        label_height,
+                        gap,
+                        width,
+                    } => {
+                        let cap_top = mid_y - cap_size.1 / 2.0;
+                        let cap_rect = D2D1_ROUNDED_RECT {
+                            rect: rect(
+                                cursor_x,
+                                cap_top,
+                                cursor_x + cap_size.0,
+                                cap_top + cap_size.1,
+                            ),
+                            radiusX: 4.0 * self.scale,
+                            radiusY: 4.0 * self.scale,
+                        };
+                        self.context
+                            .FillRoundedRectangle(&cap_rect, &self.resources.subbar_bg);
+                        self.context.DrawRoundedRectangle(
+                            &cap_rect,
+                            &self.resources.border_default,
+                            self.scale,
+                            None,
+                        );
+                        self.context.DrawTextLayout(
+                            Vector2 {
+                                X: cursor_x + (cap_size.0 - key_size.0) / 2.0,
+                                Y: mid_y - key_size.1 / 2.0,
+                            },
+                            key_layout,
+                            &self.resources.text_primary,
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        );
+                        self.context.DrawTextLayout(
+                            Vector2 {
+                                X: cursor_x + cap_size.0 + gap,
+                                Y: mid_y - label_height / 2.0,
+                            },
+                            label_layout,
+                            &self.resources.text_secondary,
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        );
+                        cursor_x += width;
+                    }
+                }
+            }
         }
     }
 
@@ -467,12 +643,52 @@ impl Presenter {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PillTone {
+    Primary,
+    Caution,
+}
+
+#[derive(Clone, Copy)]
+struct PillStyle {
+    padding: (f32, f32),
+    radius: f32,
+    divider_gap: f32,
+    divider_inset: f32,
+    dot: bool,
+}
+
+enum PillSegment<'a> {
+    Text(&'a str, PillTone),
+    KeyShortcut { key: &'a str, label: &'a str },
+}
+
+enum MeasuredSegment {
+    Text {
+        layout: IDWriteTextLayout,
+        width: f32,
+        height: f32,
+        tone: PillTone,
+    },
+    KeyShortcut {
+        key_layout: IDWriteTextLayout,
+        key_size: (f32, f32),
+        cap_size: (f32, f32),
+        label_layout: IDWriteTextLayout,
+        label_height: f32,
+        gap: f32,
+        width: f32,
+    },
+}
+
 struct Pill {
-    layout: IDWriteTextLayout,
+    segments: Vec<MeasuredSegment>,
     width: f32,
     height: f32,
     padding: (f32, f32),
     radius: f32,
+    divider_gap: f32,
+    divider_inset: f32,
 }
 
 fn text_format(
