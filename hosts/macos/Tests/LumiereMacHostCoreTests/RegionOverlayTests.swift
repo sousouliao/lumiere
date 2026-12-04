@@ -125,15 +125,19 @@ func annotationStoreHandlesUndoRedoHitTestPriorityAndClearSpotlights() {
   store.applyColorToSelected(.cerulean)
   #expect(store.selectedItem?.kind.color == .cerulean)
 
-  #expect(store.undo())
+  let didUndoColor = store.undo()
+  #expect(didUndoColor)
   #expect(store.selectedItem?.kind.color == .coral)
-  #expect(store.redo())
+  let didRedoColor = store.redo()
+  #expect(didRedoColor)
   #expect(store.selectedItem?.kind.color == .cerulean)
 
-  #expect(store.clearSpotlights())
+  let didClearSpotlights = store.clearSpotlights()
+  #expect(didClearSpotlights)
   #expect(!store.hasSpotlights)
   #expect(store.items.count == 1)
-  #expect(store.undo())
+  let didUndoClear = store.undo()
+  #expect(didUndoClear)
   #expect(store.hasSpotlights)
 
   // Resizing an arrow endpoint onto its start point is rejected to avoid degenerate invisible arrows.

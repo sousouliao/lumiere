@@ -302,12 +302,12 @@ struct AnnotationStore: Equatable, Sendable {
 
   @discardableResult
   mutating func undo() -> Bool {
-    applyHistoryTransition(poppingFrom: &undoStack, pushingTo: &redoStack)
+    applyHistoryTransition(poppingFrom: \.undoStack, pushingTo: \.redoStack)
   }
 
   @discardableResult
   mutating func redo() -> Bool {
-    applyHistoryTransition(poppingFrom: &redoStack, pushingTo: &undoStack)
+    applyHistoryTransition(poppingFrom: \.redoStack, pushingTo: \.undoStack)
   }
 
   private mutating func mutateSelectedVector(_ transform: (AnnotationKind) -> AnnotationKind?) {
@@ -320,11 +320,11 @@ struct AnnotationStore: Equatable, Sendable {
   }
 
   private mutating func applyHistoryTransition(
-    poppingFrom source: inout [HistoryEntry],
-    pushingTo destination: inout [HistoryEntry]
+    poppingFrom source: WritableKeyPath<Self, [HistoryEntry]>,
+    pushingTo destination: WritableKeyPath<Self, [HistoryEntry]>
   ) -> Bool {
-    guard let target = source.popLast() else { return false }
-    destination.append(HistoryEntry(items: items, spotlightDim: spotlightDim))
+    guard let target = self[keyPath: source].popLast() else { return false }
+    self[keyPath: destination].append(HistoryEntry(items: items, spotlightDim: spotlightDim))
     items = target.items
     spotlightDim = target.spotlightDim
     if let selectedID, !items.contains(where: { $0.id == selectedID }) {
