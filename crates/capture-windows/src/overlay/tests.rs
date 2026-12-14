@@ -112,7 +112,7 @@ fn dragging_enters_ready_supports_handles_annotations_and_enter_commit() {
         })
     );
 
-    // Draw Spotlight (H), Arrow (A), Rect (R), Freehand (P).
+    // Draw Spotlight (H), Arrow (A), Rect (R), Freehand (P). Line is covered separately.
     state.key_down(0x48, false, false, false);
     assert_eq!(state.toolbar.tool, Tool::Spotlight);
     state.pointer_move(input(140, 120), false);
@@ -180,6 +180,57 @@ fn dragging_enters_ready_supports_handles_annotations_and_enter_commit() {
         state.committed.is_none(),
         "Empty space cannot double-click capture"
     );
+}
+
+#[test]
+fn line_shortcut_keeps_a_long_segment_and_shift_snaps_its_angle() {
+    let mut state = interaction();
+    state.press(false);
+    state.pointer_move(input(100, 80), false);
+    state.release();
+    state.pointer_move(input(150, 150), false);
+    state.press(false);
+    state.pointer_move(input(420, 340), false);
+    state.release();
+
+    state.key_down(0x4C, false, false, false);
+    assert_eq!(state.toolbar.tool, Tool::Line);
+
+    state.pointer_move(input(200, 180), false);
+    state.press(false);
+    state.pointer_move(input(204, 180), false);
+    state.release();
+    assert!(state.annotations.items.is_empty());
+
+    state.pointer_move(input(200, 180), false);
+    state.press(false);
+    state.pointer_move(input(280, 220), false);
+    state.release();
+    match &state.annotations.items[..] {
+        [item] => match item.kind {
+            AnnotationKind::Line { start, end, .. } => {
+                assert_eq!(start, (200.0, 180.0));
+                assert_eq!(end, (280.0, 220.0));
+            }
+            _ => panic!("expected a line"),
+        },
+        _ => panic!("expected one line"),
+    }
+
+    state.pointer_move(input(200, 200), false);
+    state.press(true);
+    state.pointer_move(input(280, 204), true);
+    state.release();
+    match &state.annotations.items[1].kind {
+        AnnotationKind::Line { start, end, .. } => {
+            assert!(
+                (end.1 - start.1).abs() < 0.01,
+                "shift keeps the line horizontal"
+            );
+            assert!(end.0 > start.0);
+        }
+        _ => panic!("expected a second line"),
+    }
 }
 
 #[test]

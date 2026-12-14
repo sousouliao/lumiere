@@ -9,6 +9,7 @@ pub(crate) enum Icon {
     Select,
     Rect,
     Spotlight,
+    Line,
     Arrow,
     Freehand,
     Undo,
@@ -91,6 +92,15 @@ pub(crate) unsafe fn draw_icon(
                     bottom: center.1 + 2.4 * scale,
                 };
                 context.FillRectangle(&inner, brush);
+            }
+            Icon::Line => {
+                context.DrawLine(
+                    pt(-5.0, 5.0),
+                    pt(4.8, -4.8),
+                    brush,
+                    stroke,
+                    Some(round_stroke),
+                );
             }
             Icon::Arrow => {
                 context.DrawLine(
@@ -205,7 +215,7 @@ pub(crate) unsafe fn draw_icon(
                 sink.AddLines(&[pt(-1.3, 3.6), pt(4.8, -3.4)]);
                 sink.EndFigure(D2D1_FIGURE_END_OPEN);
                 sink.Close()?;
-                context.DrawGeometry(&path, brush, 1.75 * scale, Some(round_stroke));
+                context.DrawGeometry(&path, brush, stroke, Some(round_stroke));
             }
         }
         Ok(())

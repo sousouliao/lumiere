@@ -307,6 +307,14 @@ enum RegionRenderer {
     case .spotlight:
       break
 
+    case .line(let start, let end, let color, let width):
+      guard hypot(end.x - start.x, end.y - start.y) > 0.5 else { break }
+      ctx.setStrokeColor(color.cgColor)
+      ctx.setLineWidth(width.points)
+      ctx.move(to: start)
+      ctx.addLine(to: end)
+      ctx.strokePath()
+
     case .arrow(let start, let end, let color, let width):
       let dx = end.x - start.x
       let dy = end.y - start.y
@@ -372,7 +380,7 @@ enum RegionRenderer {
         drawCircularHandle(in: ctx, at: handle.center(in: rect), size: handleSize)
       }
 
-    case .arrow(let start, let end, _, _):
+    case .line(let start, let end, _, _), .arrow(let start, let end, _, _):
       drawCircularHandle(in: ctx, at: start, size: handleSize)
       drawCircularHandle(in: ctx, at: end, size: handleSize)
 

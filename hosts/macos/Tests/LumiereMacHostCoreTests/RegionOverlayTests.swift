@@ -158,6 +158,39 @@ func annotationStoreHandlesUndoRedoHitTestPriorityAndClearSpotlights() {
 }
 
 @Test
+func lineDraftRequiresLengthAndHitsTheSegment() {
+  let selection = CGRect(x: 0, y: 0, width: 400, height: 300)
+  let short = AnnotationKind.line(
+    start: CGPoint(x: 20, y: 20),
+    end: CGPoint(x: 24, y: 20),
+    color: .coral,
+    width: .medium
+  )
+  #expect(!AnnotationStore.isValidDraft(short))
+
+  let line = AnnotationKind.line(
+    start: CGPoint(x: 40, y: 40),
+    end: CGPoint(x: 140, y: 40),
+    color: .coral,
+    width: .medium
+  )
+  #expect(AnnotationStore.isValidDraft(line))
+
+  var store = AnnotationStore()
+  let id = store.add(line)
+  #expect(store.hitTestItem(at: CGPoint(x: 90, y: 42)) == id)
+  #expect(store.hitTestItem(at: CGPoint(x: 90, y: 80)) == nil)
+
+  let collapsed = AnnotationStore.resized(
+    line,
+    handle: .arrowEnd,
+    to: CGPoint(x: 42, y: 40),
+    within: selection
+  )
+  #expect(collapsed == line)
+}
+
+@Test
 func offscreenCompositorKeepsOverlappingSpotlightsBrightAndRendersVectorStrokes() throws {
   let selection = CaptureGeometry(
     coordinateSpace: "target-logical",

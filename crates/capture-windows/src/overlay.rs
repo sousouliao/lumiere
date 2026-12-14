@@ -252,7 +252,7 @@ impl State {
                             }
                         }
                     }
-                    Tool::Rect | Tool::Spotlight | Tool::Arrow | Tool::Freehand => {
+                    Tool::Rect | Tool::Spotlight | Tool::Line | Tool::Arrow | Tool::Freehand => {
                         if !sel.contains_inclusive(self.pointer) {
                             return;
                         }
@@ -282,16 +282,26 @@ impl State {
                                     bottom: start.1,
                                 },
                             },
-                            Tool::Arrow => AnnotationKind::Arrow {
-                                start,
-                                end: if shift {
-                                    constrain_arrow_angle(start, start)
+                            Tool::Line | Tool::Arrow => {
+                                // Shift snapping applies while the pointer moves; a press
+                                // still starts at a zero-length draft.
+                                let end = start;
+                                if self.toolbar.tool == Tool::Line {
+                                    AnnotationKind::Line {
+                                        start,
+                                        end,
+                                        color,
+                                        width,
+                                    }
                                 } else {
-                                    start
-                                },
-                                color,
-                                width,
-                            },
+                                    AnnotationKind::Arrow {
+                                        start,
+                                        end,
+                                        color,
+                                        width,
+                                    }
+                                }
+                            }
                             Tool::Freehand => AnnotationKind::Freehand {
                                 points: vec![start],
                                 color,
@@ -397,7 +407,7 @@ impl State {
                                 *rect = next;
                             }
                         }
-                        AnnotationKind::Arrow { end, .. } => {
+                        AnnotationKind::Line { end, .. } | AnnotationKind::Arrow { end, .. } => {
                             let target = if shift {
                                 constrain_arrow_angle(start, clamped)
                             } else {
@@ -718,6 +728,7 @@ impl State {
                 0x56 => Some(Tool::Select),    // V
                 0x52 => Some(Tool::Rect),      // R
                 0x48 => Some(Tool::Spotlight), // H
+                0x4C => Some(Tool::Line),      // L
                 0x41 => Some(Tool::Arrow),     // A
                 0x50 => Some(Tool::Freehand),  // P
                 _ => None,

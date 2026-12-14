@@ -91,6 +91,7 @@ impl ToolbarState {
         {
             match selected.kind {
                 AnnotationKind::Rect { color, .. }
+                | AnnotationKind::Line { color, .. }
                 | AnnotationKind::Arrow { color, .. }
                 | AnnotationKind::Freehand { color, .. } => return color,
                 AnnotationKind::Spotlight { .. } => {}
@@ -105,6 +106,7 @@ impl ToolbarState {
         {
             match selected.kind {
                 AnnotationKind::Rect { width, .. }
+                | AnnotationKind::Line { width, .. }
                 | AnnotationKind::Arrow { width, .. }
                 | AnnotationKind::Freehand { width, .. } => return width,
                 AnnotationKind::Spotlight { .. } => {}
@@ -148,17 +150,17 @@ impl ToolbarLayout {
         let btn_w = 28.0 * scale;
         let btn_h = 28.0 * scale;
         let attr_w = 34.0 * scale;
-        let confirm_w = 64.0 * scale;
+        let confirm_w = btn_w;
         let gap = 2.0 * scale;
         let div_gap = 6.0 * scale;
         let bar_h = btn_h + pad_y * 2.0;
 
-        // Exact main bar order: Select | Rect, Highlight, Arrow, Freehand | Attr, Undo, Redo | Cancel, Done
+        // Exact main bar order: Select | Rect, Highlight, Line, Arrow, Freehand | Attr, Undo, Redo | Cancel, Confirm
         let bar_w = pad_x * 2.0
-            + btn_w * 8.0
+            + btn_w * 9.0
             + attr_w
             + confirm_w
-            + gap * 7.0
+            + gap * 8.0
             + div_gap * 3.0
             + 3.0 * scale;
 
@@ -206,10 +208,16 @@ impl ToolbarLayout {
         push_btn(&mut x, ToolbarHit::Tool(Tool::Select), btn_w);
         push_div(&mut x);
 
-        // Required tool order: 矩形, 高亮, 箭头, 画笔
-        for (idx, tool) in [Tool::Rect, Tool::Spotlight, Tool::Arrow, Tool::Freehand]
-            .into_iter()
-            .enumerate()
+        // Required tool order: 矩形, 高亮, 直线, 箭头, 画笔
+        for (idx, tool) in [
+            Tool::Rect,
+            Tool::Spotlight,
+            Tool::Line,
+            Tool::Arrow,
+            Tool::Freehand,
+        ]
+        .into_iter()
+        .enumerate()
         {
             if idx > 0 {
                 x += gap;
@@ -432,6 +440,7 @@ impl ToolbarLayout {
                             Tool::Select => Icon::Select,
                             Tool::Rect => Icon::Rect,
                             Tool::Spotlight => Icon::Spotlight,
+                            Tool::Line => Icon::Line,
                             Tool::Arrow => Icon::Arrow,
                             Tool::Freehand => Icon::Freehand,
                         };
@@ -557,7 +566,7 @@ impl ToolbarLayout {
                             Icon::Cancel,
                             center,
                             scale,
-                            if is_hovered {
+                            if is_hovered || is_pressed {
                                 &resources.text_primary
                             } else {
                                 &resources.text_secondary
@@ -565,35 +574,24 @@ impl ToolbarLayout {
                         )?;
                     }
                     ToolbarHit::Confirm => {
-                        let fill = if is_pressed {
+                        if is_hovered || is_pressed {
+                            context.FillRoundedRectangle(&pill, &resources.surface_hover);
+                        }
+                        let mark = if is_pressed {
                             &resources.accent_press
                         } else if is_hovered {
                             &resources.accent_hover
                         } else {
                             &resources.accent_base
                         };
-                        context.FillRoundedRectangle(&pill, fill);
                         draw_icon(
                             context,
                             &factory,
                             &resources.round_stroke,
                             Icon::Confirm,
-                            (slot.rect.left as f32 + 15.0 * scale, center.1),
-                            scale * 0.92,
-                            &resources.text_on_accent,
-                        )?;
-                        draw_centered_text(
-                            context,
-                            text_factory,
-                            label_format,
-                            "Done",
-                            Rect {
-                                left: slot.rect.left + 21.0 * f64::from(scale),
-                                top: slot.rect.top,
-                                right: slot.rect.right - 5.0 * f64::from(scale),
-                                bottom: slot.rect.bottom,
-                            },
-                            &resources.text_on_accent,
+                            center,
+                            scale,
+                            mark,
                         )?;
                     }
                     ToolbarHit::ColorSwatch(ink) => {
@@ -782,6 +780,7 @@ mod tests {
                 Tool::Select,
                 Tool::Rect,
                 Tool::Spotlight,
+                Tool::Line,
                 Tool::Arrow,
                 Tool::Freehand,
             ]

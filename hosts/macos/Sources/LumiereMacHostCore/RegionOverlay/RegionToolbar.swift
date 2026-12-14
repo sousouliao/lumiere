@@ -78,7 +78,6 @@ struct ToolbarLayout: Equatable, Sendable {
   static let primaryHeight: CGFloat = 40
   static let subbarHeight: CGFloat = 36
   static let iconButtonSize: CGFloat = 30
-  static let confirmButtonWidth: CGFloat = 64
   static let barPaddingX: CGFloat = 6
   static let itemGap: CGFloat = 4
   static let dividerWidth: CGFloat = 9
@@ -98,12 +97,11 @@ struct ToolbarLayout: Equatable, Sendable {
   ) -> ToolbarLayout {
     let subbarMode = state.subbarMode(store: store)
 
-    // Primary bar: 4 tools (3 gaps) | 1 attr (0 gaps) | 2 undo/redo (1 gap) | 2 actions (1 gap)
+    // Primary bar: 5 tools (4 gaps) | 1 attr (0 gaps) | 2 undo/redo (1 gap) | cancel + confirm (1 gap)
     let primaryWidth: CGFloat =
       barPaddingX * 2
-      + iconButtonSize * 8
-      + confirmButtonWidth
-      + itemGap * 5
+      + iconButtonSize * 10
+      + itemGap * 6
       + dividerWidth * 3
 
     let secondaryWidth: CGFloat? = subbarMode.map { mode in
@@ -159,7 +157,7 @@ struct ToolbarLayout: Equatable, Sendable {
     addPrimary(.redo, gapAfter: false)
     addPrimaryDivider()
     addPrimary(.cancel)
-    addPrimary(.confirm, width: confirmButtonWidth, gapAfter: false)
+    addPrimary(.confirm, gapAfter: false)
 
     var secondaryItems: [ItemRect] = []
     var secondaryDividersX: [CGFloat] = []
@@ -340,16 +338,11 @@ enum ToolbarRenderer {
 
     switch item.hit {
     case .confirm:
-      let fill = isPressed
+      drawIconButtonBackground(in: ctx, rect: item.frame, active: false, hovered: isHovered || isPressed)
+      let mark = isPressed
         ? RegionTheme.accentPress
         : (isHovered ? RegionTheme.accentHover : RegionTheme.accentBase)
-      fillRoundedRect(in: ctx, rect: item.frame, radius: RegionTheme.buttonCornerRadius, color: fill)
-      drawCenteredText(
-        "Done",
-        in: item.frame,
-        font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-        color: RegionTheme.textOnAccent
-      )
+      drawConfirmMark(in: ctx, rect: item.frame, color: mark)
 
     case .tool(let tool):
       let isActive = state.tool == tool
@@ -404,8 +397,12 @@ enum ToolbarRenderer {
       )
 
     case .cancel:
-      drawIconButtonBackground(in: ctx, rect: item.frame, active: false, hovered: isHovered)
-      drawCancelIcon(in: ctx, rect: item.frame, color: RegionTheme.textSecondary)
+      drawIconButtonBackground(in: ctx, rect: item.frame, active: false, hovered: isHovered || isPressed)
+      drawCancelIcon(
+        in: ctx,
+        rect: item.frame,
+        color: (isHovered || isPressed) ? RegionTheme.textPrimary : RegionTheme.textSecondary
+      )
 
     default:
       break
@@ -565,6 +562,11 @@ enum ToolbarRenderer {
       let inner = CGRect(x: cx - 3.5, y: cy - 2.5, width: 7, height: 5)
       ctx.fill(inner)
 
+    case .line:
+      ctx.move(to: CGPoint(x: cx - 6, y: cy + 5.5))
+      ctx.addLine(to: CGPoint(x: cx + 6, y: cy - 5.5))
+      ctx.strokePath()
+
     case .arrow:
       let start = CGPoint(x: cx - 6, y: cy + 5.5)
       let end = CGPoint(x: cx + 6, y: cy - 5.5)
@@ -622,6 +624,22 @@ enum ToolbarRenderer {
     ctx.addLine(to: CGPoint(x: tip.x - dir * 3.5, y: tip.y + 3))
     ctx.strokePath()
 
+    ctx.restoreGState()
+  }
+
+  /// Check stamped into the confirm button. Same geometry and stroke weight as the
+  /// Windows overlay icon, so the mark does not outgrow the cancel glyph beside it.
+  private static func drawConfirmMark(in ctx: CGContext, rect: CGRect, color: CGColor) {
+    ctx.saveGState()
+    ctx.setStrokeColor(color)
+    ctx.setLineWidth(1.5)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    let c = CGPoint(x: rect.midX, y: rect.midY)
+    ctx.move(to: CGPoint(x: c.x - 4.5, y: c.y + 0.3))
+    ctx.addLine(to: CGPoint(x: c.x - 1.3, y: c.y + 3.6))
+    ctx.addLine(to: CGPoint(x: c.x + 4.8, y: c.y - 3.4))
+    ctx.strokePath()
     ctx.restoreGState()
   }
 

@@ -16,7 +16,7 @@ clipboard and folder workflows without claiming HDR preservation.
 
 - Shared main-window, tray, and configured-shortcut capture entry points.
 - Region capture with drag-to-select, window snap, adjustable selection bounds, and
-  inline native annotation (`Rect`, `Spotlight`, `Arrow`, `Freehand`).
+  inline native annotation (`Rect`, `Spotlight`, `Line`, `Arrow`, `Freehand`).
 - Display capture for the active target.
 - Platform-native HDR-aware capture through Windows Graphics Capture.
 - Clipboard, folder, and both-target output.

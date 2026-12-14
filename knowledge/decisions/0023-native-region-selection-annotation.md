@@ -6,8 +6,8 @@ Status: Accepted for implementation.
 
 ## Decision
 
-Region selection adjustment and Phase-1 inline annotations (`Rect`, `Spotlight`, `Arrow`,
-`Freehand`, in that toolbar order) run natively inside `crates/capture-windows` on the
+Region selection adjustment and Phase-1 inline annotations (`Rect`, `Spotlight`, `Line`,
+`Arrow`, `Freehand`, in that toolbar order) run natively inside `crates/capture-windows` on the
 existing Win32 `Overlay` and DXGI FP16/Direct2D `Presenter`, rather than adding a
 transparent WebView2 layer or a post-capture React editor.
 
@@ -28,7 +28,7 @@ Export uses a two-stage pipeline:
 
 `Spotlight` annotations compute `Selection \ Union(Spotlights)` via Direct2D path
 geometry so lit cutouts retain 100% original brightness without darkening overlap seams,
-and render beneath vector strokes (`Rect`, `Arrow`, `Freehand`). Linear FP16 preview
+and render beneath vector strokes (`Rect`, `Line`, `Arrow`, `Freehand`). Linear FP16 preview
 dimming alpha is calibrated to match the physical luminance of the exported sRGB veil.
 
 ## Rationale

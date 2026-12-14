@@ -21,6 +21,7 @@ pub(crate) enum Tool {
     Select,
     Rect,
     Spotlight,
+    Line,
     Arrow,
     Freehand,
 }
@@ -137,6 +138,12 @@ pub(crate) enum AnnotationKind {
     Spotlight {
         rect: Rect,
     },
+    Line {
+        start: (f64, f64),
+        end: (f64, f64),
+        color: InkColor,
+        width: StrokeWidth,
+    },
     Arrow {
         start: (f64, f64),
         end: (f64, f64),
@@ -174,7 +181,7 @@ impl AnnotationKind {
             Self::Rect { rect, .. } | Self::Spotlight { rect } => {
                 rect.width() >= min_span && rect.height() >= min_span
             }
-            Self::Arrow { start, end, .. } => {
+            Self::Line { start, end, .. } | Self::Arrow { start, end, .. } => {
                 let dx = end.0 - start.0;
                 let dy = end.1 - start.1;
                 (dx * dx + dy * dy).sqrt() >= 8.0 * scale
@@ -201,7 +208,7 @@ impl AnnotationKind {
                 rect.right += dx;
                 rect.bottom += dy;
             }
-            Self::Arrow { start, end, .. } => {
+            Self::Line { start, end, .. } | Self::Arrow { start, end, .. } => {
                 start.0 += dx;
                 start.1 += dy;
                 end.0 += dx;
@@ -220,7 +227,7 @@ impl AnnotationKind {
     pub fn bounds(&self) -> Rect {
         match self {
             Self::Rect { rect, .. } | Self::Spotlight { rect } => *rect,
-            Self::Arrow { start, end, .. } => Rect {
+            Self::Line { start, end, .. } | Self::Arrow { start, end, .. } => Rect {
                 left: start.0.min(end.0),
                 top: start.1.min(end.1),
                 right: start.0.max(end.0),
@@ -276,7 +283,7 @@ impl AnnotationKind {
                     (rect.left, rect.bottom),
                 ),
             ],
-            Self::Arrow { start, end, .. } => vec![
+            Self::Line { start, end, .. } | Self::Arrow { start, end, .. } => vec![
                 (AnnotationHandle::ArrowStart, *start),
                 (AnnotationHandle::ArrowEnd, *end),
             ],
@@ -325,10 +332,13 @@ impl AnnotationKind {
                 }
                 _ => {}
             },
-            (Self::Arrow { start, .. }, AnnotationHandle::ArrowStart) => {
+            (
+                Self::Line { start, .. } | Self::Arrow { start, .. },
+                AnnotationHandle::ArrowStart,
+            ) => {
                 *start = (px, py);
             }
-            (Self::Arrow { end, .. }, AnnotationHandle::ArrowEnd) => {
+            (Self::Line { end, .. } | Self::Arrow { end, .. }, AnnotationHandle::ArrowEnd) => {
                 *end = (px, py);
             }
             _ => return false,
@@ -356,7 +366,10 @@ impl AnnotationKind {
                 outer.contains_inclusive(point) && !inner.contains(point)
             }
             Self::Spotlight { rect } => rect.contains_inclusive(point),
-            Self::Arrow {
+            Self::Line {
+                start, end, width, ..
+            }
+            | Self::Arrow {
                 start, end, width, ..
             } => {
                 let tol = f64::from(width.dip()) * 0.5 * scale + pad + 4.0 * scale;
@@ -373,7 +386,10 @@ impl AnnotationKind {
 
     pub fn set_color(&mut self, next: InkColor) -> bool {
         match self {
-            Self::Rect { color, .. } | Self::Arrow { color, .. } | Self::Freehand { color, .. } => {
+            Self::Rect { color, .. }
+            | Self::Line { color, .. }
+            | Self::Arrow { color, .. }
+            | Self::Freehand { color, .. } => {
                 let changed = *color != next;
                 *color = next;
                 changed
@@ -384,7 +400,10 @@ impl AnnotationKind {
 
     pub fn set_width(&mut self, next: StrokeWidth) -> bool {
         match self {
-            Self::Rect { width, .. } | Self::Arrow { width, .. } | Self::Freehand { width, .. } => {
+            Self::Rect { width, .. }
+            | Self::Line { width, .. }
+            | Self::Arrow { width, .. }
+            | Self::Freehand { width, .. } => {
                 let changed = *width != next;
                 *width = next;
                 changed
@@ -707,7 +726,7 @@ pub(crate) fn draw_annotations(
             }
         }
 
-        // Layer 2: Vector strokes (Rect, Arrow, Freehand).
+        // Layer 2: Vector strokes (Rect, Line, Arrow, Freehand).
         for kind in store.items.iter().map(|i| &i.kind).chain(draft) {
             draw_vector_kind(context, &factory, resources, kind, origin, scale)?;
         }
@@ -739,6 +758,29 @@ unsafe fn draw_vector_kind(
                 let stroke = width.dip() * scale;
                 let r = d2d_rect(*rect, origin);
                 context.DrawRectangle(&r, brush, stroke, Some(&resources.round_stroke));
+            }
+            AnnotationKind::Line {
+                start,
+                end,
+                color,
+                width,
+            } => {
+                let sx = (start.0 - origin.0) as f32;
+                let sy = (start.1 - origin.1) as f32;
+                let ex = (end.0 - origin.0) as f32;
+                let ey = (end.1 - origin.1) as f32;
+                let dx = ex - sx;
+                let dy = ey - sy;
+                if dx * dx + dy * dy < 0.25 {
+                    return Ok(());
+                }
+                context.DrawLine(
+                    Vector2 { X: sx, Y: sy },
+                    Vector2 { X: ex, Y: ey },
+                    resources.ink_brush(*color),
+                    width.dip() * scale,
+                    Some(&resources.round_stroke),
+                );
             }
             AnnotationKind::Arrow {
                 start,
@@ -1141,6 +1183,30 @@ mod tests {
         assert!((square.width() - square.height()).abs() < 1e-6);
         assert_eq!(square.right, 250.0);
         assert_eq!(square.bottom, 250.0);
+    }
+
+    #[test]
+    fn line_draft_requires_length_and_hits_the_segment() {
+        let short = AnnotationKind::Line {
+            start: (20.0, 20.0),
+            end: (24.0, 20.0),
+            color: InkColor::Coral,
+            width: StrokeWidth::Medium,
+        };
+        assert!(!short.is_meaningful(1.0));
+
+        let line = AnnotationKind::Line {
+            start: (40.0, 40.0),
+            end: (140.0, 40.0),
+            color: InkColor::Coral,
+            width: StrokeWidth::Medium,
+        };
+        assert!(line.is_meaningful(1.0));
+
+        let mut store = AnnotationStore::default();
+        let id = store.add(line);
+        assert_eq!(store.hit_test((90.0, 42.0), 1.0), Some(id));
+        assert_eq!(store.hit_test((90.0, 80.0), 1.0), None);
     }
 
     #[test]

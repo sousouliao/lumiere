@@ -2,15 +2,16 @@ import CoreGraphics
 import Foundation
 
 /// Active Region overlay interaction tool.
-/// Toolbar order follows ADR 0023: Rect, Spotlight, Arrow, Freehand.
+/// Toolbar order follows ADR 0023: Rect, Spotlight, Line, Arrow, Freehand.
 enum AnnotationTool: Equatable, Sendable {
   case select
   case rect
   case spotlight
+  case line
   case arrow
   case freehand
 
-  static let drawableToolbarOrder: [AnnotationTool] = [.rect, .spotlight, .arrow, .freehand]
+  static let drawableToolbarOrder: [AnnotationTool] = [.rect, .spotlight, .line, .arrow, .freehand]
 }
 
 /// Six curated sRGB ink colors shared with the Windows native overlay.
@@ -89,6 +90,7 @@ enum SpotlightDim: CaseIterable, Equatable, Sendable {
 enum AnnotationKind: Equatable, Sendable {
   case rect(rect: CGRect, color: InkColor, width: AnnotationStrokeWidth)
   case spotlight(rect: CGRect)
+  case line(start: CGPoint, end: CGPoint, color: InkColor, width: AnnotationStrokeWidth)
   case arrow(start: CGPoint, end: CGPoint, color: InkColor, width: AnnotationStrokeWidth)
   case freehand(points: [CGPoint], color: InkColor, width: AnnotationStrokeWidth)
 
@@ -99,7 +101,8 @@ enum AnnotationKind: Equatable, Sendable {
 
   var color: InkColor? {
     switch self {
-    case .rect(_, let color, _), .arrow(_, _, let color, _), .freehand(_, let color, _):
+    case .rect(_, let color, _), .line(_, _, let color, _), .arrow(_, _, let color, _),
+      .freehand(_, let color, _):
       return color
     case .spotlight:
       return nil
@@ -108,7 +111,8 @@ enum AnnotationKind: Equatable, Sendable {
 
   var strokeWidth: AnnotationStrokeWidth? {
     switch self {
-    case .rect(_, _, let width), .arrow(_, _, _, let width), .freehand(_, _, let width):
+    case .rect(_, _, let width), .line(_, _, _, let width), .arrow(_, _, _, let width),
+      .freehand(_, _, let width):
       return width
     case .spotlight:
       return nil
@@ -119,7 +123,7 @@ enum AnnotationKind: Equatable, Sendable {
     switch self {
     case .rect(let rect, _, _), .spotlight(let rect):
       return rect
-    case .arrow(let start, let end, _, _):
+    case .line(let start, let end, _, _), .arrow(let start, let end, _, _):
       return CGRect(
         x: min(start.x, end.x),
         y: min(start.y, end.y),
@@ -275,6 +279,8 @@ struct AnnotationStore: Equatable, Sendable {
       switch kind {
       case .rect(let rect, let existing, let width) where existing != color:
         return .rect(rect: rect, color: color, width: width)
+      case .line(let start, let end, let existing, let width) where existing != color:
+        return .line(start: start, end: end, color: color, width: width)
       case .arrow(let start, let end, let existing, let width) where existing != color:
         return .arrow(start: start, end: end, color: color, width: width)
       case .freehand(let points, let existing, let width) where existing != color:
@@ -290,6 +296,8 @@ struct AnnotationStore: Equatable, Sendable {
       switch kind {
       case .rect(let rect, let color, let existing) where existing != width:
         return .rect(rect: rect, color: color, width: width)
+      case .line(let start, let end, let color, let existing) where existing != width:
+        return .line(start: start, end: end, color: color, width: width)
       case .arrow(let start, let end, let color, let existing) where existing != width:
         return .arrow(start: start, end: end, color: color, width: width)
       case .freehand(let points, let color, let existing) where existing != width:
@@ -345,7 +353,7 @@ struct AnnotationStore: Equatable, Sendable {
       guard let handle = RegionGeometry.hitTestHandle(at: point, in: rect, hitRadius: hitRadius)
       else { return nil }
       return .rectHandle(handle)
-    case .arrow(let start, let end, _, _):
+    case .line(let start, let end, _, _), .arrow(let start, let end, _, _):
       if hypot(point.x - end.x, point.y - end.y) <= hitRadius { return .arrowEnd }
       if hypot(point.x - start.x, point.y - start.y) <= hitRadius { return .arrowStart }
       return nil
@@ -386,7 +394,8 @@ struct AnnotationStore: Equatable, Sendable {
       )
     case .spotlight(let rect):
       return .spotlight(rect: RegionGeometry.translate(rect: rect, by: delta, within: selection))
-    case .arrow(let start, let end, let color, let width):
+    case .line(let start, let end, let color, let width),
+      .arrow(let start, let end, let color, let width):
       let box = CGRect(
         x: min(start.x, end.x),
         y: min(start.y, end.y),
@@ -396,12 +405,12 @@ struct AnnotationStore: Equatable, Sendable {
       let moved = RegionGeometry.translate(rect: box, by: delta, within: selection)
       let dx = moved.minX - box.minX
       let dy = moved.minY - box.minY
-      return .arrow(
-        start: CGPoint(x: start.x + dx, y: start.y + dy),
-        end: CGPoint(x: end.x + dx, y: end.y + dy),
-        color: color,
-        width: width
-      )
+      let movedStart = CGPoint(x: start.x + dx, y: start.y + dy)
+      let movedEnd = CGPoint(x: end.x + dx, y: end.y + dy)
+      if case .line = kind {
+        return .line(start: movedStart, end: movedEnd, color: color, width: width)
+      }
+      return .arrow(start: movedStart, end: movedEnd, color: color, width: width)
     case .freehand(let points, let color, let width):
       let box = kind.boundingBox()
       let moved = RegionGeometry.translate(rect: box, by: delta, within: selection)
@@ -443,6 +452,12 @@ struct AnnotationStore: Equatable, Sendable {
         minHeight: minRectSide
       )
       return .spotlight(rect: resized)
+    case (.line(_, let end, let color, let width), .arrowStart):
+      guard hypot(end.x - point.x, end.y - point.y) >= minArrowLength else { return kind }
+      return .line(start: point, end: end, color: color, width: width)
+    case (.line(let start, _, let color, let width), .arrowEnd):
+      guard hypot(point.x - start.x, point.y - start.y) >= minArrowLength else { return kind }
+      return .line(start: start, end: point, color: color, width: width)
     case (.arrow(_, let end, let color, let width), .arrowStart):
       guard hypot(end.x - point.x, end.y - point.y) >= minArrowLength else { return kind }
       return .arrow(start: point, end: end, color: color, width: width)
@@ -458,7 +473,7 @@ struct AnnotationStore: Equatable, Sendable {
     switch kind {
     case .rect(let rect, _, _), .spotlight(let rect):
       return rect.width >= minRectSide && rect.height >= minRectSide
-    case .arrow(let start, let end, _, _):
+    case .line(let start, let end, _, _), .arrow(let start, let end, _, _):
       return hypot(end.x - start.x, end.y - start.y) >= minArrowLength
     case .freehand(let points, _, _):
       return points.count >= 2
@@ -477,7 +492,7 @@ struct AnnotationStore: Equatable, Sendable {
       return inner.isNull || inner.isEmpty || !inner.contains(point)
     case .spotlight(let rect):
       return rect.contains(point)
-    case .arrow(let start, let end, _, let width):
+    case .line(let start, let end, _, let width), .arrow(let start, let end, _, let width):
       return Self.distanceToSegment(point, start, end) <= max(tolerance, width.points + 4)
     case .freehand(let points, _, let width):
       let threshold = max(tolerance, width.points + 4)

@@ -583,6 +583,10 @@ private final class NativeRegionSelectionView: NSView {
         toolbarState.setTool(.spotlight)
         needsDisplay = true
         return
+      case "l":
+        toolbarState.setTool(.line)
+        needsDisplay = true
+        return
       case "a":
         toolbarState.setTool(.arrow)
         needsDisplay = true
@@ -681,6 +685,13 @@ private final class NativeRegionSelectionView: NSView {
     case .spotlight:
       return .spotlight(
         rect: RegionGeometry.normalizedRect(from: anchor, to: current, clampedTo: selection)
+      )
+    case .line:
+      return .line(
+        start: anchor,
+        end: current,
+        color: toolbarState.color,
+        width: toolbarState.width
       )
     case .arrow:
       return .arrow(
