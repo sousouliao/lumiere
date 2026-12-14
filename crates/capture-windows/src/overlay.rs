@@ -180,7 +180,7 @@ impl State {
         }
     }
 
-    fn press(&mut self, shift: bool) {
+    fn press(&mut self, _shift: bool) {
         match self.mode {
             Mode::Hover => {
                 if self.locked.is_none_or(|r| !r.contains(self.pointer)) {
