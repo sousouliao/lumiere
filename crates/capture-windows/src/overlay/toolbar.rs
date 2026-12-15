@@ -74,6 +74,12 @@ impl ToolbarState {
                     .is_some_and(|item| item.kind.is_spotlight()))
     }
 
+    pub fn is_text_context(&self, store: &AnnotationStore) -> bool {
+        self.tool == Tool::Text
+            || (self.tool == Tool::Select
+                && store.selected().is_some_and(|item| item.kind.is_text()))
+    }
+
     pub fn subbar_mode(&self, store: &AnnotationStore) -> Option<SubbarMode> {
         if !self.subbar_open {
             return None;
@@ -93,7 +99,8 @@ impl ToolbarState {
                 AnnotationKind::Rect { color, .. }
                 | AnnotationKind::Line { color, .. }
                 | AnnotationKind::Arrow { color, .. }
-                | AnnotationKind::Freehand { color, .. } => return color,
+                | AnnotationKind::Freehand { color, .. }
+                | AnnotationKind::Text { color, .. } => return color,
                 AnnotationKind::Spotlight { .. } => {}
             }
         }
@@ -108,7 +115,8 @@ impl ToolbarState {
                 AnnotationKind::Rect { width, .. }
                 | AnnotationKind::Line { width, .. }
                 | AnnotationKind::Arrow { width, .. }
-                | AnnotationKind::Freehand { width, .. } => return width,
+                | AnnotationKind::Freehand { width, .. }
+                | AnnotationKind::Text { width, .. } => return width,
                 AnnotationKind::Spotlight { .. } => {}
             }
         }
@@ -155,12 +163,12 @@ impl ToolbarLayout {
         let div_gap = 6.0 * scale;
         let bar_h = btn_h + pad_y * 2.0;
 
-        // Exact main bar order: Select | Rect, Highlight, Line, Arrow, Freehand | Attr, Undo, Redo | Cancel, Confirm
+        // Select | Rect, Highlight, Line, Arrow, Freehand, Text | Attr, Undo, Redo | Cancel, Confirm
         let bar_w = pad_x * 2.0
-            + btn_w * 9.0
+            + btn_w * 10.0
             + attr_w
             + confirm_w
-            + gap * 8.0
+            + gap * 9.0
             + div_gap * 3.0
             + 3.0 * scale;
 
@@ -215,6 +223,7 @@ impl ToolbarLayout {
             Tool::Line,
             Tool::Arrow,
             Tool::Freehand,
+            Tool::Text,
         ]
         .into_iter()
         .enumerate()
@@ -443,6 +452,7 @@ impl ToolbarLayout {
                             Tool::Line => Icon::Line,
                             Tool::Arrow => Icon::Arrow,
                             Tool::Freehand => Icon::Freehand,
+                            Tool::Text => Icon::Text,
                         };
                         let icon_brush = if active {
                             &resources.accent_base
@@ -636,26 +646,31 @@ impl ToolbarLayout {
                         } else if is_hovered {
                             context.FillRoundedRectangle(&pill, &resources.surface_hover);
                         }
-                        let r = match weight {
-                            StrokeWidth::Small => 1.6 * scale,
-                            StrokeWidth::Medium => 2.7 * scale,
-                            StrokeWidth::Large => 4.2 * scale,
+                        let brush = if active {
+                            &resources.accent_base
+                        } else {
+                            &resources.text_primary
                         };
-                        context.FillEllipse(
-                            &D2D1_ELLIPSE {
-                                point: Vector2 {
-                                    X: center.0,
-                                    Y: center.1,
+                        if toolbar.is_text_context(store) {
+                            draw_type_size_mark(context, center, scale, weight, brush)?;
+                        } else {
+                            let r = match weight {
+                                StrokeWidth::Small => 1.6 * scale,
+                                StrokeWidth::Medium => 2.7 * scale,
+                                StrokeWidth::Large => 4.2 * scale,
+                            };
+                            context.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: Vector2 {
+                                        X: center.0,
+                                        Y: center.1,
+                                    },
+                                    radiusX: r,
+                                    radiusY: r,
                                 },
-                                radiusX: r,
-                                radiusY: r,
-                            },
-                            if active {
-                                &resources.accent_base
-                            } else {
-                                &resources.text_primary
-                            },
-                        );
+                                brush,
+                            );
+                        }
                     }
                     ToolbarHit::SpotlightDim(dim) => {
                         let active = store.spotlight_dim == dim;
@@ -737,6 +752,32 @@ unsafe fn draw_centered_text(
     }
 }
 
+unsafe fn draw_type_size_mark(
+    context: &ID2D1DeviceContext,
+    center: (f32, f32),
+    scale: f32,
+    weight: StrokeWidth,
+    brush: &ID2D1SolidColorBrush,
+) -> Result<()> {
+    // SAFETY: Caller owns the active Direct2D draw.
+    unsafe {
+        let mark = match weight {
+            StrokeWidth::Small => 0.72,
+            StrokeWidth::Medium => 1.0,
+            StrokeWidth::Large => 1.28,
+        };
+        let pt = |dx: f32, dy: f32| Vector2 {
+            X: center.0 + dx * scale * mark,
+            Y: center.1 + dy * scale * mark,
+        };
+        let stroke = 1.35 * scale;
+        context.DrawLine(pt(-3.2, 4.0), pt(0.0, -4.4), brush, stroke, None);
+        context.DrawLine(pt(3.2, 4.0), pt(0.0, -4.4), brush, stroke, None);
+        context.DrawLine(pt(-1.7, 1.0), pt(1.7, 1.0), brush, stroke, None);
+        Ok(())
+    }
+}
+
 fn to_d2d_rect(r: Rect) -> D2D_RECT_F {
     D2D_RECT_F {
         left: r.left as f32,
@@ -783,6 +824,7 @@ mod tests {
                 Tool::Line,
                 Tool::Arrow,
                 Tool::Freehand,
+                Tool::Text,
             ]
         );
         let xs: Vec<f64> = layout

@@ -12,6 +12,7 @@ pub(crate) enum Icon {
     Line,
     Arrow,
     Freehand,
+    Text,
     Undo,
     Redo,
     Cancel,
@@ -120,6 +121,22 @@ pub(crate) unsafe fn draw_icon(
                 context.DrawLine(
                     pt(5.0, -5.0),
                     pt(5.0, -0.2),
+                    brush,
+                    stroke,
+                    Some(round_stroke),
+                );
+            }
+            Icon::Text => {
+                context.DrawLine(
+                    pt(-4.6, -5.2),
+                    pt(4.6, -5.2),
+                    brush,
+                    stroke,
+                    Some(round_stroke),
+                );
+                context.DrawLine(
+                    pt(0.0, -5.2),
+                    pt(0.0, 5.4),
                     brush,
                     stroke,
                     Some(round_stroke),

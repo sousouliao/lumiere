@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 
 @testable import LumiereMacHostCore
@@ -307,6 +308,7 @@ func overlayDrawTopHintAndSizeBadgeRenderWithoutCrashing() throws {
       isSelectionReady: false,
       store: emptyStore,
       draftAnnotation: nil,
+      textSession: nil,
       toolbarState: toolbarState,
       toolbarLayout: nil
     )
@@ -325,12 +327,253 @@ func overlayDrawTopHintAndSizeBadgeRenderWithoutCrashing() throws {
       isSelectionReady: false,
       store: emptyStore,
       draftAnnotation: nil,
+      textSession: nil,
       toolbarState: toolbarState,
       toolbarLayout: nil
     )
   )
   let badgePixel = invalidPixels.pixel(x: 130, y: 100)
   #expect(badgePixel.a > 0)
+}
+
+@Test
+func textPlacementKeepsAMinimumWrapInsideTheSelection() {
+  let selection = CGRect(x: 0, y: 0, width: 400, height: 300)
+  let nearEdge = RegionTextLayout.placement(at: CGPoint(x: 350, y: 40), within: selection)
+  #expect(abs(nearEdge.origin.x - 280) < 0.01)
+  #expect(abs(nearEdge.wrapWidth - 120) < 0.01)
+  #expect(abs(nearEdge.origin.y - 40) < 0.01)
+
+  let roomy = RegionTextLayout.placement(at: CGPoint(x: 40, y: 40), within: selection)
+  #expect(abs(roomy.origin.x - 40) < 0.01)
+  #expect(abs(roomy.wrapWidth - 360) < 0.01)
+
+  let narrow = CGRect(x: 10, y: 0, width: 70, height: 40)
+  let squeezed = RegionTextLayout.placement(at: CGPoint(x: 60, y: 12), within: narrow)
+  #expect(abs(squeezed.origin.x - 10) < 0.01)
+  #expect(abs(squeezed.wrapWidth - 70) < 0.01)
+}
+
+@Test
+func textCommitIsOneUndoStepAndBlankTextIsDiscarded() {
+  var store = AnnotationStore()
+  let id = store.commitText(
+    replacingID: nil,
+    origin: CGPoint(x: 20, y: 30),
+    wrapWidth: 180,
+    string: "Hi",
+    color: .coral,
+    width: .medium
+  )
+  #expect(id != nil)
+  #expect(store.canUndo)
+  #expect(
+    store.commitText(
+      replacingID: id,
+      origin: CGPoint(x: 20, y: 30),
+      wrapWidth: 180,
+      string: "Hi!",
+      color: .coral,
+      width: .medium
+    ) == id
+  )
+  let restored = store.undo()
+  #expect(restored)
+  if case .text(_, _, let string, _, _) = store.items.first?.kind {
+    #expect(string == "Hi")
+  } else {
+    Issue.record("expected the original text after one undo")
+  }
+  let cleared = store.undo()
+  #expect(cleared)
+  #expect(store.items.isEmpty)
+
+  var blank = AnnotationStore()
+  #expect(
+    blank.commitText(
+      replacingID: nil,
+      origin: .zero,
+      wrapWidth: 120,
+      string: " \n\t",
+      color: .chalk,
+      width: .small
+    ) == nil
+  )
+  #expect(!blank.canUndo)
+
+  var session = TextSession.beginning(
+    at: CGPoint(x: 12, y: 12),
+    within: CGRect(x: 0, y: 0, width: 400, height: 200),
+    color: .cerulean,
+    size: .medium
+  )
+  session.insert("ni")
+  session.revertToBaseline()
+  #expect(session.text.isEmpty)
+  #expect(!blank.canUndo)
+}
+
+@Test
+func textMarkedCompositionBecomesTheCommittedString() {
+  var session = TextSession.beginning(
+    at: CGPoint(x: 16, y: 16),
+    within: CGRect(x: 0, y: 0, width: 320, height: 200),
+    color: .charcoal,
+    size: .large
+  )
+  session.setMarked("ni", selectionInMarked: NSRange(location: 2, length: 0), replacement: TextSession.notFound)
+  #expect(session.text == "ni")
+  #expect(session.hasMarkedText)
+  session.insert("你", replacement: TextSession.notFound)
+  #expect(session.text == "你")
+  #expect(!session.hasMarkedText)
+}
+
+@Test
+func textTranslationKeepsWrapWidthAndStaysInsideTheSelection() {
+  let kind = AnnotationKind.text(
+    origin: CGPoint(x: 10, y: 10),
+    wrapWidth: 200,
+    string: "Hi",
+    color: .coral,
+    width: .medium
+  )
+  let selection = CGRect(x: 0, y: 0, width: 80, height: 80)
+  let moved = AnnotationStore.translated(kind, by: CGPoint(x: 5000, y: 0), within: selection)
+  guard case .text(let origin, let wrapWidth, _, _, _) = moved else {
+    Issue.record("expected text")
+    return
+  }
+  #expect(wrapWidth == 200)
+  let box = moved.boundingBox()
+  #expect(box.maxX <= selection.maxX + 0.01)
+  #expect(origin.x >= selection.minX - 0.01)
+  #expect(box.minX >= selection.minX - 0.01)
+}
+
+@Test
+func textHitTestingUsesTheLaidOutBounds() {
+  var store = AnnotationStore()
+  let id = store.commitText(
+    replacingID: nil,
+    origin: CGPoint(x: 30, y: 30),
+    wrapWidth: 180,
+    string: "Hello",
+    color: .coral,
+    width: .large
+  )
+  #expect(store.hitTestItem(at: CGPoint(x: 36, y: 40)) == id)
+  #expect(store.hitTestItem(at: CGPoint(x: 36, y: 220)) == nil)
+}
+
+@Test
+func textDrawsUprightAndCompositesOntoTheExportImage() {
+  let width = 180
+  let height = 90
+  guard let ctx = CGContext(
+    data: nil,
+    width: width,
+    height: height,
+    bitsPerComponent: 8,
+    bytesPerRow: width * 4,
+    space: RegionTheme.srgbColorSpace,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+  ) else {
+    Issue.record("context")
+    return
+  }
+  ctx.setFillColor(RegionTheme.rgba(1, 1, 1, alpha: 1))
+  ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+  ctx.translateBy(x: 0, y: CGFloat(height))
+  ctx.scaleBy(x: 1, y: -1)
+  RegionTextLayout.draw(
+    text: "T",
+    origin: CGPoint(x: 8, y: 8),
+    wrapWidth: 80,
+    size: .large,
+    color: RegionTheme.rgba(0, 0, 0, alpha: 1),
+    marked: nil,
+    selection: nil,
+    showCaret: false,
+    in: ctx
+  )
+  guard let image = ctx.makeImage(), let pixels = readRGBA8Pixels(from: image) else {
+    Issue.record("pixels")
+    return
+  }
+  let rowInk = (0..<pixels.height).map { row in
+    inkCount(pixels, x: 8, y: row, width: 48, height: 1)
+  }
+  let inkRows = rowInk.enumerated().filter { $0.element > 2 }
+  let first = inkRows.first?.element ?? 0
+  let last = inkRows.last?.element ?? 0
+  #expect(first > last)
+  #expect(first > 4)
+
+  guard let base = makeSolidWhiteSRGBImage(width: 80, height: 40) else {
+    Issue.record("base")
+    return
+  }
+  var store = AnnotationStore()
+  _ = store.commitText(
+    replacingID: nil,
+    origin: CGPoint(x: 4, y: 4),
+    wrapWidth: 70,
+    string: "字",
+    color: .charcoal,
+    width: .large
+  )
+  let composited = RegionRenderer.compositeAnnotations(
+    onto: base,
+    selection: CaptureGeometry(coordinateSpace: "display", x: 0, y: 0, width: 80, height: 40),
+    annotations: store.snapshot
+  )
+  guard let composited, let exported = readRGBA8Pixels(from: composited) else {
+    Issue.record("export")
+    return
+  }
+  var changed = 0
+  for y in 0..<exported.height {
+    for x in 0..<exported.width {
+      let pixel = exported.pixel(x: x, y: y)
+      if pixel.r < 250 || pixel.g < 250 || pixel.b < 250 {
+        changed += 1
+      }
+    }
+  }
+  #expect(changed > 8)
+}
+
+@Test
+func textToolIsOnTheToolbarAfterFreehand() {
+  var state = ToolbarState()
+  state.setTool(.text)
+  let layout = ToolbarLayout.compute(
+    selection: CGRect(x: 40, y: 40, width: 800, height: 400),
+    screenBounds: CGRect(x: 0, y: 0, width: 1440, height: 900),
+    state: state,
+    store: AnnotationStore()
+  )
+  let tools = layout.primaryItems.compactMap { item -> AnnotationTool? in
+    if case .tool(let tool) = item.hit { return tool }
+    return nil
+  }
+  #expect(tools == [.rect, .spotlight, .line, .arrow, .freehand, .text])
+  #expect(layout.secondaryFrame != nil)
+}
+
+private func inkCount(_ pixels: RGBA8Buffer, x: Int, y: Int, width: Int, height: Int) -> Int {
+  var count = 0
+  for row in y..<(y + height) {
+    for column in x..<(x + width) {
+      guard row >= 0, column >= 0, row < pixels.height, column < pixels.width else { continue }
+      let pixel = pixels.pixel(x: column, y: row)
+      if pixel.r < 250 || pixel.g < 250 || pixel.b < 250 {
+        count += 1
+      }
+    }
+  }
+  return count
 }
 
 // MARK: - Pixel Test Helpers

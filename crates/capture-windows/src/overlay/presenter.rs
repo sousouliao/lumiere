@@ -1,6 +1,7 @@
 use super::{
     annotations::{AnnotationKind, AnnotationStore, RenderStyle, draw_annotations},
     geometry::Rect,
+    text::TextSession,
     theme::RenderResources,
     toolbar::{ToolbarLayout, ToolbarState},
 };
@@ -145,9 +146,18 @@ impl Presenter {
         phase: Phase,
         annotations: &AnnotationStore,
         draft: Option<&AnnotationKind>,
+        text_session: Option<&TextSession>,
         toolbar: Option<(&ToolbarState, &ToolbarLayout)>,
     ) -> Result<()> {
-        self.render(selection, pointer, phase, annotations, draft, toolbar)?;
+        self.render(
+            selection,
+            pointer,
+            phase,
+            annotations,
+            draft,
+            text_session,
+            toolbar,
+        )?;
         // SAFETY: The worker owns the completed swap-chain back buffer.
         unsafe { self.swap.Present(0, DXGI_PRESENT::default()).ok() }
     }
@@ -159,6 +169,7 @@ impl Presenter {
         phase: Phase,
         annotations: &AnnotationStore,
         draft: Option<&AnnotationKind>,
+        text_session: Option<&TextSession>,
         toolbar: Option<(&ToolbarState, &ToolbarLayout)>,
     ) -> Result<()> {
         let capturing = phase == Phase::Capture;
@@ -284,13 +295,19 @@ impl Presenter {
                     fill(rect(right, top, self.width, bottom));
                     fill(rect(0.0, bottom, self.width, self.height));
 
-                    if (ready || capturing) && (annotations.has_annotations() || draft.is_some()) {
+                    if (ready || capturing)
+                        && (annotations.has_annotations()
+                            || draft.is_some()
+                            || text_session.is_some())
+                    {
                         draw_annotations(
                             c,
                             &self.resources,
+                            &self.text_factory,
                             r,
                             annotations,
                             if capturing { None } else { draft },
+                            if capturing { None } else { text_session },
                             RenderStyle {
                                 origin: (0.0, 0.0),
                                 scale,

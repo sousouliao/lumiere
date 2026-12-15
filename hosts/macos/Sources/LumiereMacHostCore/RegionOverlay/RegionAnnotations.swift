@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Active Region overlay interaction tool.
-/// Toolbar order follows ADR 0023: Rect, Spotlight, Line, Arrow, Freehand.
+/// Toolbar order follows ADR 0023 and ADR 0025: Rect, Spotlight, Line, Arrow, Freehand, Text.
 enum AnnotationTool: Equatable, Sendable {
   case select
   case rect
@@ -10,8 +10,11 @@ enum AnnotationTool: Equatable, Sendable {
   case line
   case arrow
   case freehand
+  case text
 
-  static let drawableToolbarOrder: [AnnotationTool] = [.rect, .spotlight, .line, .arrow, .freehand]
+  static let drawableToolbarOrder: [AnnotationTool] = [
+    .rect, .spotlight, .line, .arrow, .freehand, .text,
+  ]
 }
 
 /// Six curated sRGB ink colors shared with the Windows native overlay.
@@ -93,16 +96,28 @@ enum AnnotationKind: Equatable, Sendable {
   case line(start: CGPoint, end: CGPoint, color: InkColor, width: AnnotationStrokeWidth)
   case arrow(start: CGPoint, end: CGPoint, color: InkColor, width: AnnotationStrokeWidth)
   case freehand(points: [CGPoint], color: InkColor, width: AnnotationStrokeWidth)
+  case text(
+    origin: CGPoint,
+    wrapWidth: CGFloat,
+    string: String,
+    color: InkColor,
+    width: AnnotationStrokeWidth
+  )
 
   var isSpotlight: Bool {
     if case .spotlight = self { return true }
     return false
   }
 
+  var isText: Bool {
+    if case .text = self { return true }
+    return false
+  }
+
   var color: InkColor? {
     switch self {
     case .rect(_, let color, _), .line(_, _, let color, _), .arrow(_, _, let color, _),
-      .freehand(_, let color, _):
+      .freehand(_, let color, _), .text(_, _, _, let color, _):
       return color
     case .spotlight:
       return nil
@@ -112,7 +127,7 @@ enum AnnotationKind: Equatable, Sendable {
   var strokeWidth: AnnotationStrokeWidth? {
     switch self {
     case .rect(_, _, let width), .line(_, _, _, let width), .arrow(_, _, _, let width),
-      .freehand(_, _, let width):
+      .freehand(_, _, let width), .text(_, _, _, _, let width):
       return width
     case .spotlight:
       return nil
@@ -143,6 +158,8 @@ enum AnnotationKind: Equatable, Sendable {
         maxY = max(maxY, pt.y)
       }
       return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    case .text(let origin, let wrapWidth, let string, _, let width):
+      return RegionTextLayout.bounds(origin: origin, wrapWidth: wrapWidth, text: string, size: width)
     }
   }
 }
@@ -285,6 +302,8 @@ struct AnnotationStore: Equatable, Sendable {
         return .arrow(start: start, end: end, color: color, width: width)
       case .freehand(let points, let existing, let width) where existing != color:
         return .freehand(points: points, color: color, width: width)
+      case .text(let origin, let wrapWidth, let string, let existing, let width) where existing != color:
+        return .text(origin: origin, wrapWidth: wrapWidth, string: string, color: color, width: width)
       default:
         return nil
       }
@@ -302,10 +321,53 @@ struct AnnotationStore: Equatable, Sendable {
         return .arrow(start: start, end: end, color: color, width: width)
       case .freehand(let points, let color, let existing) where existing != width:
         return .freehand(points: points, color: color, width: width)
+      case .text(let origin, let wrapWidth, let string, let color, let existing) where existing != width:
+        return .text(origin: origin, wrapWidth: wrapWidth, string: string, color: color, width: width)
       default:
         return nil
       }
     }
+  }
+
+  /// Writes one text annotation. Blank text discards a new item and deletes an
+  /// existing one. A real change is a single undo checkpoint.
+  @discardableResult
+  mutating func commitText(
+    replacingID: UInt64?,
+    origin: CGPoint,
+    wrapWidth: CGFloat,
+    string: String,
+    color: InkColor,
+    width: AnnotationStrokeWidth
+  ) -> UInt64? {
+    if TextSession.isBlank(string) {
+      if let replacingID {
+        select(replacingID)
+        _ = deleteSelected()
+      }
+      return nil
+    }
+    let kind = AnnotationKind.text(
+      origin: origin,
+      wrapWidth: wrapWidth,
+      string: string,
+      color: color,
+      width: width
+    )
+    if let replacingID {
+      guard let index = items.firstIndex(where: { $0.id == replacingID }) else {
+        return add(kind, selectNewItem: true)
+      }
+      if items[index].kind == kind {
+        selectedID = replacingID
+        return replacingID
+      }
+      pushUndoCheckpoint()
+      items[index].kind = kind
+      selectedID = replacingID
+      return replacingID
+    }
+    return add(kind, selectNewItem: true)
   }
 
   @discardableResult
@@ -357,13 +419,18 @@ struct AnnotationStore: Equatable, Sendable {
       if hypot(point.x - end.x, point.y - end.y) <= hitRadius { return .arrowEnd }
       if hypot(point.x - start.x, point.y - start.y) <= hitRadius { return .arrowStart }
       return nil
-    case .freehand:
+    case .freehand, .text:
       return nil
     }
   }
 
   /// Resolves the topmost annotation under `point`. Vector annotations render above
   /// Spotlights, so they take hit-test precedence before falling back to Spotlights.
+  func hitTextItem(at point: CGPoint) -> AnnotationItem? {
+    guard let id = hitTestItem(at: point) else { return nil }
+    return items.first { $0.id == id && $0.kind.isText }
+  }
+
   func hitTestItem(at point: CGPoint, tolerance: CGFloat = 8) -> UInt64? {
     for item in items.reversed() where !item.kind.isSpotlight {
       if matches(item.kind, point: point, tolerance: tolerance) {
@@ -418,6 +485,16 @@ struct AnnotationStore: Equatable, Sendable {
       let dy = moved.minY - box.minY
       return .freehand(
         points: points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) },
+        color: color,
+        width: width
+      )
+    case .text(let origin, let wrapWidth, let string, let color, let width):
+      let box = kind.boundingBox()
+      let moved = RegionGeometry.translate(rect: box, by: delta, within: selection)
+      return .text(
+        origin: CGPoint(x: origin.x + moved.minX - box.minX, y: origin.y + moved.minY - box.minY),
+        wrapWidth: wrapWidth,
+        string: string,
         color: color,
         width: width
       )
@@ -477,6 +554,8 @@ struct AnnotationStore: Equatable, Sendable {
       return hypot(end.x - start.x, end.y - start.y) >= minArrowLength
     case .freehand(let points, _, _):
       return points.count >= 2
+    case .text:
+      return false
     }
   }
 
@@ -503,6 +582,8 @@ struct AnnotationStore: Equatable, Sendable {
         }
       }
       return false
+    case .text:
+      return kind.boundingBox().insetBy(dx: -tolerance, dy: -tolerance).contains(point)
     }
   }
 
