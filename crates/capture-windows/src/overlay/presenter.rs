@@ -1,6 +1,7 @@
 use super::{
     annotations::{AnnotationKind, AnnotationStore, RenderStyle, draw_annotations},
     geometry::Rect,
+    text::TextSession,
     theme::RenderResources,
     toolbar::{ToolbarLayout, ToolbarState},
 };
@@ -138,6 +139,7 @@ impl Presenter {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         selection: Option<Rect>,
@@ -145,13 +147,23 @@ impl Presenter {
         phase: Phase,
         annotations: &AnnotationStore,
         draft: Option<&AnnotationKind>,
+        text_session: Option<&TextSession>,
         toolbar: Option<(&ToolbarState, &ToolbarLayout)>,
     ) -> Result<()> {
-        self.render(selection, pointer, phase, annotations, draft, toolbar)?;
+        self.render(
+            selection,
+            pointer,
+            phase,
+            annotations,
+            draft,
+            text_session,
+            toolbar,
+        )?;
         // SAFETY: The worker owns the completed swap-chain back buffer.
         unsafe { self.swap.Present(0, DXGI_PRESENT::default()).ok() }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render(
         &self,
         selection: Option<Rect>,
@@ -159,6 +171,7 @@ impl Presenter {
         phase: Phase,
         annotations: &AnnotationStore,
         draft: Option<&AnnotationKind>,
+        text_session: Option<&TextSession>,
         toolbar: Option<(&ToolbarState, &ToolbarLayout)>,
     ) -> Result<()> {
         let capturing = phase == Phase::Capture;
@@ -284,13 +297,19 @@ impl Presenter {
                     fill(rect(right, top, self.width, bottom));
                     fill(rect(0.0, bottom, self.width, self.height));
 
-                    if (ready || capturing) && (annotations.has_annotations() || draft.is_some()) {
+                    if (ready || capturing)
+                        && (annotations.has_annotations()
+                            || draft.is_some()
+                            || text_session.is_some())
+                    {
                         draw_annotations(
                             c,
                             &self.resources,
+                            &self.text_factory,
                             r,
                             annotations,
                             if capturing { None } else { draft },
+                            if capturing { None } else { text_session },
                             RenderStyle {
                                 origin: (0.0, 0.0),
                                 scale,
@@ -970,7 +989,7 @@ mod tests {
             ] {
                 // Read before Present rotates the flip-model back buffers.
                 presenter
-                    .render(selection, (-1.0, -1.0), phase, &store, None, None)
+                    .render(selection, (-1.0, -1.0), phase, &store, None, None, None)
                     .unwrap();
                 let rendered = device.readback(&presenter.target, 128, 96, None).unwrap();
                 assert_eq!(
@@ -1022,7 +1041,7 @@ mod tests {
         }
         presenter.attach(&frame.texture, 1.0, 1.0).unwrap();
         presenter
-            .render(None, (-1.0, -1.0), Phase::Hover, &store, None, None)
+            .render(None, (-1.0, -1.0), Phase::Hover, &store, None, None, None)
             .unwrap();
         let sealed = device.readback(&presenter.target, 128, 96, None).unwrap();
         let expect = pack([1.5, 0.25, -0.25, 1.0]);

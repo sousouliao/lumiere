@@ -248,6 +248,7 @@ private final class NativeRegionSelectionView: NSView {
   private var store = AnnotationStore()
   private var toolbarState = ToolbarState()
   private var draftAnnotation: AnnotationKind?
+  private var textSession: TextSession?
   private var interaction: DragInteraction?
   private var finished = false
 
@@ -304,6 +305,14 @@ private final class NativeRegionSelectionView: NSView {
     if isSelectionReady, let selection {
       // 1. Floating toolbar hit takes highest priority.
       if let layout = currentToolbarLayout(), let hit = layout.hitTest(pt) {
+        if textSession != nil {
+          switch hit {
+          case .colorSwatch, .strokeWidth, .undo, .redo:
+            break
+          default:
+            endTextSession(commit: true)
+          }
+        }
         toolbarState.pressed = hit
         toolbarState.hovered = hit
         interaction = .pressingToolbar(hit: hit)
@@ -311,7 +320,40 @@ private final class NativeRegionSelectionView: NSView {
         return
       }
 
-      // 2. When an annotation drawing tool is active, draw inside the selection.
+      if let session = textSession, session.hitBounds().contains(pt) {
+        var editing = session
+        editing.unmark()
+        editing.selectedRange = NSRange(
+          location: RegionTextLayout.utf16Index(at: pt, in: editing),
+          length: 0
+        )
+        textSession = editing
+        inputContext?.invalidateCharacterCoordinates()
+        needsDisplay = true
+        return
+      }
+      if textSession != nil {
+        endTextSession(commit: true)
+      }
+
+      // 2. Text is a click, not a drag. Other drawing tools still drag inside the selection.
+      if toolbarState.tool == .text {
+        guard selection.contains(pt) else { return }
+        if let item = store.hitTextItem(at: pt), let session = TextSession.editing(item) {
+          beginTextSession(session)
+        } else {
+          beginTextSession(
+            TextSession.beginning(
+              at: RegionGeometry.clampPoint(pt, to: selection),
+              within: selection,
+              color: toolbarState.color,
+              size: toolbarState.width
+            )
+          )
+        }
+        return
+      }
+
       if toolbarState.tool != .select {
         if selection.contains(pt) {
           store.select(nil)
@@ -323,11 +365,16 @@ private final class NativeRegionSelectionView: NSView {
         return
       }
 
-      // 3. In Select mode: double-clicking empty selection space commits capture immediately,
-      //    even near a window/selection edge so handle hit-testing never swallows double-click.
-      if event.clickCount >= 2, selection.contains(pt), store.hitTestItem(at: pt) == nil {
-        commitSelection()
-        return
+      // 3. Double-click edits text. Double-clicking empty selection space commits capture.
+      if event.clickCount >= 2, selection.contains(pt) {
+        if let item = store.hitTextItem(at: pt), let session = TextSession.editing(item) {
+          beginTextSession(session)
+          return
+        }
+        if store.hitTestItem(at: pt) == nil {
+          commitSelection()
+          return
+        }
       }
 
       // 4. Selected annotation handles take priority over selection handles.
@@ -519,8 +566,13 @@ private final class NativeRegionSelectionView: NSView {
     let isCommandOrControl = flags.contains(.command) || flags.contains(.control)
     let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
-    // Escape: step back from active tool / selected annotation first, then cancel capture.
+    // Escape: leave the text session first, then step back from a selection or tool.
     if event.keyCode == 53 {
+      if textSession != nil {
+        finishTextSessionFromEscape()
+        needsDisplay = true
+        return
+      }
       if store.selectedID != nil {
         store.select(nil)
         needsDisplay = true
@@ -530,6 +582,11 @@ private final class NativeRegionSelectionView: NSView {
       } else {
         cancelOverlay()
       }
+      return
+    }
+
+    if textSession != nil {
+      handleTextKey(event)
       return
     }
 
@@ -595,6 +652,10 @@ private final class NativeRegionSelectionView: NSView {
         toolbarState.setTool(.freehand)
         needsDisplay = true
         return
+      case "t":
+        toolbarState.setTool(.text)
+        needsDisplay = true
+        return
       default:
         break
       }
@@ -620,6 +681,7 @@ private final class NativeRegionSelectionView: NSView {
         isSelectionReady: isSelectionReady,
         store: store,
         draftAnnotation: draftAnnotation,
+        textSession: textSession,
         toolbarState: toolbarState,
         toolbarLayout: currentToolbarLayout()
       )
@@ -641,24 +703,39 @@ private final class NativeRegionSelectionView: NSView {
   private func handleToolbarAction(_ hit: ToolbarHit) {
     switch hit {
     case .tool(let tool):
+      endTextSession(commit: true)
       toolbarState.setTool(tool)
       store.select(nil)
     case .attributeToggle:
       toolbarState.subbarOpen.toggle()
     case .undo:
-      _ = store.undo()
+      if textSession != nil {
+        textSession?.revertToBaseline()
+      } else {
+        _ = store.undo()
+      }
     case .redo:
-      _ = store.redo()
+      if textSession == nil {
+        _ = store.redo()
+      }
     case .cancel:
       cancelOverlay()
     case .confirm:
       commitSelection()
     case .colorSwatch(let color):
       toolbarState.color = color
-      store.applyColorToSelected(color)
+      if textSession != nil {
+        textSession?.color = color
+      } else {
+        store.applyColorToSelected(color)
+      }
     case .strokeWidth(let width):
       toolbarState.width = width
-      store.applyWidthToSelected(width)
+      if textSession != nil {
+        textSession?.size = width
+      } else {
+        store.applyWidthToSelected(width)
+      }
     case .spotlightDim(let dim):
       store.setSpotlightDim(dim)
     case .clearSpotlights:
@@ -706,9 +783,145 @@ private final class NativeRegionSelectionView: NSView {
         color: toolbarState.color,
         width: toolbarState.width
       )
-    case .select:
+    case .select, .text:
       return nil
     }
+  }
+
+  private func beginTextSession(_ session: TextSession) {
+    textSession = session
+    if let id = session.replacingID {
+      store.select(id)
+    } else {
+      store.select(nil)
+    }
+    toolbarState.subbarOpen = true
+    inputContext?.invalidateCharacterCoordinates()
+    needsDisplay = true
+  }
+
+  /// Escape restores an edit of existing text. A new session is committed, and
+  /// blank text is discarded by `commitText`.
+  private func finishTextSessionFromEscape() {
+    let editingExisting = textSession?.replacingID != nil
+    endTextSession(commit: !editingExisting)
+  }
+
+  private func endTextSession(commit: Bool) {
+    guard let session = textSession else { return }
+    textSession = nil
+    guard commit else { return }
+    _ = store.commitText(
+      replacingID: session.replacingID,
+      origin: session.origin,
+      wrapWidth: session.wrapWidth,
+      string: session.text,
+      color: session.color,
+      width: session.size
+    )
+  }
+
+  private func handleTextKey(_ event: NSEvent) {
+    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    let command = flags.contains(.command) || flags.contains(.control)
+    let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    if command && (event.keyCode == 36 || event.keyCode == 76) {
+      endTextSession(commit: true)
+      commitSelection()
+      return
+    }
+    if command && chars == "z" {
+      if !flags.contains(.shift) {
+        textSession?.revertToBaseline()
+        inputContext?.invalidateCharacterCoordinates()
+        needsDisplay = true
+      }
+      return
+    }
+    interpretKeyEvents([event])
+    inputContext?.invalidateCharacterCoordinates()
+    needsDisplay = true
+  }
+
+  override func doCommand(by selector: Selector) {
+    guard textSession != nil else {
+      super.doCommand(by: selector)
+      return
+    }
+    switch selector {
+    case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)):
+      textSession?.insert("\n")
+    case #selector(deleteBackward(_:)):
+      textSession?.deleteBackward()
+    case #selector(deleteForward(_:)):
+      textSession?.deleteForward()
+    case #selector(moveLeft(_:)):
+      textSession?.moveCaret(by: -1)
+    case #selector(moveRight(_:)):
+      textSession?.moveCaret(by: 1)
+    case #selector(moveLeftAndModifySelection(_:)):
+      textSession?.moveCaret(by: -1, extending: true)
+    case #selector(moveRightAndModifySelection(_:)):
+      textSession?.moveCaret(by: 1, extending: true)
+    case #selector(moveUp(_:)):
+      moveTextCaretVertically(direction: -1)
+    case #selector(moveDown(_:)):
+      moveTextCaretVertically(direction: 1)
+    case #selector(moveToBeginningOfLine(_:)), #selector(moveToLeftEndOfLine(_:)):
+      textSession?.moveToLineEdge(end: false)
+    case #selector(moveToEndOfLine(_:)), #selector(moveToRightEndOfLine(_:)):
+      textSession?.moveToLineEdge(end: true)
+    case #selector(cancelOperation(_:)):
+      endTextSession(commit: false)
+    case #selector(copy(_:)):
+      copyTextSelection()
+    case #selector(paste(_:)):
+      if let pasted = NSPasteboard.general.string(forType: .string) {
+        textSession?.insert(pasted)
+      }
+    case #selector(selectAll(_:)):
+      let length = (textSession?.text as NSString?)?.length ?? 0
+      textSession?.selectedRange = NSRange(location: 0, length: length)
+    default:
+      break
+    }
+    inputContext?.invalidateCharacterCoordinates()
+    needsDisplay = true
+  }
+
+  private func moveTextCaretVertically(direction: CGFloat) {
+    guard let session = textSession else { return }
+    let caret = RegionTextLayout.caretRect(in: session)
+    let point = CGPoint(
+      x: caret.midX,
+      y: direction < 0 ? caret.minY - 2 : caret.maxY + 2
+    )
+    let index = RegionTextLayout.utf16Index(at: point, in: session)
+    textSession?.unmark()
+    textSession?.selectedRange = NSRange(location: index, length: 0)
+  }
+
+  @objc func copy(_ sender: Any?) {
+    guard textSession != nil else { return }
+    copyTextSelection()
+  }
+
+  @objc func paste(_ sender: Any?) {
+    guard textSession != nil, let pasted = NSPasteboard.general.string(forType: .string) else { return }
+    textSession?.insert(pasted)
+    inputContext?.invalidateCharacterCoordinates()
+    needsDisplay = true
+  }
+
+  fileprivate func copyTextSelection() {
+    guard let session = textSession else { return }
+    let ns = session.text as NSString
+    let range = session.selectedRange.length > 0
+      ? session.selectedRange
+      : NSRange(location: 0, length: ns.length)
+    guard range.length > 0, NSMaxRange(range) <= ns.length else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(ns.substring(with: range), forType: .string)
   }
 
   private func updateCursor(at point: CGPoint, toolbarLayout: ToolbarLayout?) {
@@ -720,8 +933,18 @@ private final class NativeRegionSelectionView: NSView {
       NSCursor.crosshair.set()
       return
     }
+    if toolbarState.tool == .text || textSession != nil {
+      let inSession = textSession?.hitBounds().contains(point) == true
+      let inSelection = selection.contains(point)
+      (inSession || inSelection ? NSCursor.iBeam : NSCursor.arrow).set()
+      return
+    }
     if toolbarState.tool != .select {
       (selection.contains(point) ? NSCursor.crosshair : NSCursor.arrow).set()
+      return
+    }
+    if store.hitTextItem(at: point) != nil {
+      NSCursor.iBeam.set()
       return
     }
     if store.hitTestSelectedHandle(at: point) != nil {
@@ -747,6 +970,7 @@ private final class NativeRegionSelectionView: NSView {
   }
 
   private func commitSelection() {
+    endTextSession(commit: true)
     guard !finished else { return }
     guard let rect = selection,
       let geometry = NativeRegionSelectionGeometry.project(
@@ -773,5 +997,93 @@ private final class NativeRegionSelectionView: NSView {
   private func localPoint(_ event: NSEvent) -> CGPoint {
     let pt = convert(event.locationInWindow, from: nil)
     return RegionGeometry.clampPoint(pt, to: bounds)
+  }
+}
+
+extension NativeRegionSelectionView: @MainActor NSTextInputClient {
+  func insertText(_ string: Any, replacementRange: NSRange) {
+    guard textSession != nil else { return }
+    textSession?.insert(Self.insertedString(string), replacement: replacementRange)
+    noteTextChange()
+  }
+
+  func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    guard textSession != nil else { return }
+    textSession?.setMarked(
+      Self.insertedString(string),
+      selectionInMarked: selectedRange,
+      replacement: replacementRange
+    )
+    noteTextChange()
+  }
+
+  func unmarkText() {
+    textSession?.unmark()
+    noteTextChange()
+  }
+
+  func selectedRange() -> NSRange {
+    textSession?.selectedRange ?? TextSession.notFound
+  }
+
+  func markedRange() -> NSRange {
+    guard let session = textSession, session.hasMarkedText else { return TextSession.notFound }
+    return session.markedRange
+  }
+
+  func hasMarkedText() -> Bool {
+    textSession?.hasMarkedText ?? false
+  }
+
+  func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+    guard let session = textSession else { return nil }
+    let ns = session.text as NSString
+    let location = min(max(range.location, 0), ns.length)
+    let length = min(max(range.length, 0), ns.length - location)
+    let clamped = NSRange(location: location, length: length)
+    actualRange?.pointee = clamped
+    let font = NSFont.systemFont(ofSize: RegionTextLayout.fontSize(session.size))
+    return NSAttributedString(
+      string: ns.substring(with: clamped),
+      attributes: [
+        .font: font,
+        .foregroundColor: NSColor(cgColor: session.color.cgColor) ?? .labelColor,
+      ]
+    )
+  }
+
+  func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+    [.underlineStyle, .underlineColor, .foregroundColor, .backgroundColor]
+  }
+
+  func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    guard let session = textSession else { return .zero }
+    actualRange?.pointee = range
+    var rect = RegionTextLayout.caretRect(in: session)
+    if range.location != session.selectedRange.location, range.location != NSNotFound {
+      var probe = session
+      probe.selectedRange = NSRange(location: range.location, length: 0)
+      rect = RegionTextLayout.caretRect(in: probe)
+    }
+    let inWindow = convert(rect, to: nil)
+    return window?.convertToScreen(inWindow) ?? inWindow
+  }
+
+  func characterIndex(for point: NSPoint) -> Int {
+    guard let session = textSession else { return 0 }
+    let inWindow = window?.convertPoint(fromScreen: point) ?? point
+    let local = convert(inWindow, from: nil)
+    return RegionTextLayout.utf16Index(at: local, in: session)
+  }
+
+  private func noteTextChange() {
+    inputContext?.invalidateCharacterCoordinates()
+    needsDisplay = true
+  }
+
+  private static func insertedString(_ value: Any) -> String {
+    if let text = value as? String { return text }
+    if let text = value as? NSAttributedString { return text.string }
+    return ""
   }
 }

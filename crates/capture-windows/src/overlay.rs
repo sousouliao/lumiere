@@ -5,29 +5,40 @@ mod icons;
 mod presenter;
 #[cfg(test)]
 mod tests;
+mod text;
 mod theme;
 pub(crate) mod toolbar;
 mod window_targets;
 
 use crate::{Cancellation, capture::FrozenFrame, graphics::Device};
 use annotations::{
-    AnnotationHandle, AnnotationKind, AnnotationStore, Tool, constrain_arrow_angle,
+    AnnotationHandle, AnnotationKind, AnnotationStore, TextCommit, Tool, constrain_arrow_angle,
     hit_test_selected_handle, merge_drag_rect,
 };
 use geometry::{Crop, Handle, Rect};
 use std::time::{Duration, Instant};
+use text::{TextSession, text_frame};
 use toolbar::{ToolbarHit, ToolbarLayout, ToolbarState};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint, ValidateRect},
+        Graphics::Gdi::{
+            DEFAULT_CHARSET, LOGFONTW, MONITOR_DEFAULTTONULL, MonitorFromPoint, ValidateRect,
+        },
         System::{
             LibraryLoader::GetModuleHandleW,
             Threading::{AttachThreadInput, GetCurrentThreadId},
         },
         UI::{
             HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
-            Input::KeyboardAndMouse::*,
+            Input::{
+                Ime::{
+                    CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, HIMC,
+                    IME_COMPOSITION_STRING, ImmGetCompositionStringW, ImmGetContext,
+                    ImmReleaseContext, ImmSetCompositionFontW, ImmSetCompositionWindow,
+                },
+                KeyboardAndMouse::*,
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -62,6 +73,7 @@ enum CursorKind {
     SizeNeSw,
     SizeNs,
     SizeWe,
+    IBeam,
 }
 
 #[derive(Clone, Debug)]
@@ -108,6 +120,7 @@ struct State {
     drag: Option<DragAction>,
     confirming_double_click: bool,
     annotations: AnnotationStore,
+    text_session: Option<TextSession>,
     toolbar: ToolbarState,
     cached_layout: Option<ToolbarLayout>,
     cancelled: bool,
@@ -171,6 +184,7 @@ impl State {
     }
 
     fn commit(&mut self) {
+        self.commit_text_session();
         if let Some(sel) = self.selection.filter(|r| r.is_valid_selection(self.scale)) {
             self.committed = Some(sel);
             self.annotations.selected_id = None;
@@ -178,6 +192,231 @@ impl State {
             self.cached_layout = None;
             self.dirty = true;
         }
+    }
+
+    fn prepare_text_pointer(&mut self) -> bool {
+        if self.text_session.is_none() {
+            return false;
+        }
+        if let Some(hit) = self
+            .cached_layout
+            .as_ref()
+            .and_then(|layout| layout.hit_test(self.pointer))
+        {
+            match hit {
+                ToolbarHit::ColorSwatch(_)
+                | ToolbarHit::StrokeWidth(_)
+                | ToolbarHit::Undo
+                | ToolbarHit::Redo => return false,
+                _ => self.commit_text_session(),
+            }
+            return false;
+        }
+        if self
+            .text_session
+            .as_ref()
+            .is_some_and(|session| session.contains_point(self.pointer, self.scale))
+        {
+            let point = self.pointer;
+            if let Some(session) = self.text_session.as_mut() {
+                session.place_caret_at(point);
+            }
+            self.dirty = true;
+            return true;
+        }
+        self.commit_text_session();
+        false
+    }
+
+    fn begin_new_text(&mut self, selection: Rect) {
+        let (origin, wrap) = text_frame(self.pointer, selection, self.scale);
+        let width = self.toolbar.width;
+        self.text_session = Some(TextSession::begin_new(
+            origin,
+            wrap,
+            self.toolbar.color,
+            width,
+            width.text_dip() * self.scale as f32,
+        ));
+        self.annotations.selected_id = None;
+        self.toolbar.subbar_open = true;
+        self.dirty = true;
+    }
+
+    fn begin_editing_text(&mut self, id: u64) {
+        let Some(kind) = self
+            .annotations
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.kind.clone())
+        else {
+            return;
+        };
+        let AnnotationKind::Text {
+            origin,
+            wrap_width,
+            text,
+            color,
+            width,
+            font_px,
+        } = kind
+        else {
+            return;
+        };
+        self.drag = None;
+        self.capture = Some(false);
+        self.annotations.selected_id = Some(id);
+        self.toolbar.subbar_open = true;
+        self.text_session = Some(TextSession::begin_editing(
+            id, origin, wrap_width, text, color, width, font_px,
+        ));
+        self.dirty = true;
+    }
+
+    fn commit_text_session(&mut self) {
+        let Some(session) = self.text_session.take() else {
+            return;
+        };
+        let display = session.display();
+        let _ = self.annotations.commit_text(TextCommit {
+            replacing: session.replacing,
+            origin: session.origin,
+            wrap_width: session.wrap_width,
+            text: display.text,
+            color: session.color,
+            width: session.width,
+            font_px: session.font_px,
+        });
+        self.dirty = true;
+    }
+
+    fn cancel_text_session(&mut self) {
+        self.text_session = None;
+        self.dirty = true;
+    }
+
+    /// Escape restores an edit of existing text. A new session is committed, and
+    /// blank text is discarded by `commit_text`.
+    fn finish_text_session_from_escape(&mut self) {
+        let editing_existing = self
+            .text_session
+            .as_ref()
+            .is_some_and(|session| session.replacing.is_some());
+        if editing_existing {
+            self.cancel_text_session();
+        } else {
+            self.commit_text_session();
+        }
+    }
+
+    fn text_key_down(&mut self, vk: u16, ctrl: bool, shift: bool) {
+        if vk == VK_ESCAPE.0 {
+            self.finish_text_session_from_escape();
+            return;
+        }
+        if vk == VK_RETURN.0 && ctrl {
+            self.commit_text_session();
+            self.commit();
+            return;
+        }
+        if ctrl && vk == 0x5A {
+            if !shift && let Some(session) = self.text_session.as_mut() {
+                session.revert_to_baseline();
+            }
+            self.dirty = true;
+            return;
+        }
+        let Some(session) = self.text_session.as_mut() else {
+            return;
+        };
+        match vk {
+            _ if vk == VK_BACK.0 => session.backspace(),
+            _ if vk == VK_DELETE.0 => session.delete_forward(),
+            _ if vk == VK_LEFT.0 => session.move_caret(-1, shift),
+            _ if vk == VK_RIGHT.0 => session.move_caret(1, shift),
+            _ if vk == VK_UP.0 => session.move_vertical(false),
+            _ if vk == VK_DOWN.0 => session.move_vertical(true),
+            _ if vk == VK_HOME.0 => session.move_to_edge(false, shift),
+            _ if vk == VK_END.0 => session.move_to_edge(true, shift),
+            _ => return,
+        }
+        self.dirty = true;
+    }
+
+    fn position_ime(&self, window: HWND) {
+        let Some(session) = &self.text_session else {
+            return;
+        };
+        let (x, y) = session.caret_point();
+        // SAFETY: The composition context belongs to this overlay window and is released below.
+        unsafe {
+            let context = ImmGetContext(window);
+            if context.is_invalid() {
+                return;
+            }
+            let form = COMPOSITIONFORM {
+                dwStyle: CFS_POINT,
+                ptCurrentPos: POINT {
+                    x: x.round() as i32,
+                    y: y.round() as i32,
+                },
+                rcArea: Default::default(),
+            };
+            let _ = ImmSetCompositionWindow(context, &form);
+            let mut font = LOGFONTW {
+                lfHeight: -session.font_px.round() as i32,
+                lfWeight: 400,
+                lfCharSet: DEFAULT_CHARSET,
+                ..Default::default()
+            };
+            let name = "Segoe UI".encode_utf16().chain(std::iter::once(0));
+            for (index, unit) in name.enumerate().take(31) {
+                font.lfFaceName[index] = unit;
+            }
+            let _ = ImmSetCompositionFontW(context, &font);
+            let _ = ImmReleaseContext(window, context);
+        }
+    }
+
+    fn apply_ime(&mut self, window: HWND, message: u32, lparam: LPARAM) {
+        if message == WM_IME_STARTCOMPOSITION {
+            if let Some(session) = self.text_session.as_mut()
+                && session.caret_utf16 != session.anchor_utf16
+            {
+                session.insert_str("");
+            }
+            self.position_ime(window);
+            self.dirty = true;
+            return;
+        }
+        if message == WM_IME_ENDCOMPOSITION {
+            if let Some(session) = self.text_session.as_mut() {
+                session.marked.clear();
+            }
+            self.dirty = true;
+            return;
+        }
+        // SAFETY: Read the composition string for this window, then release the context.
+        unsafe {
+            let context = ImmGetContext(window);
+            if context.is_invalid() {
+                return;
+            }
+            let flags = windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING(lparam.0 as u32);
+            if message == WM_IME_COMPOSITION
+                && let Some(session) = self.text_session.as_mut()
+            {
+                if flags.contains(GCS_RESULTSTR) {
+                    session.marked.clear();
+                } else if flags.contains(GCS_COMPSTR) {
+                    session.marked = composition_string(context, GCS_COMPSTR);
+                }
+            }
+            let _ = ImmReleaseContext(window, context);
+        }
+        self.dirty = true;
+        self.position_ime(window);
     }
 
     fn press(&mut self, _shift: bool) {
@@ -195,6 +434,9 @@ impl State {
             }
             Mode::DragSelection => {}
             Mode::Ready => {
+                if self.prepare_text_pointer() {
+                    return;
+                }
                 if let Some(hit) = self
                     .cached_layout
                     .as_ref()
@@ -252,6 +494,16 @@ impl State {
                             }
                         }
                     }
+                    Tool::Text => {
+                        if !sel.contains_inclusive(self.pointer) {
+                            return;
+                        }
+                        if let Some(id) = self.annotations.hit_text(self.pointer, self.scale) {
+                            self.begin_editing_text(id);
+                        } else {
+                            self.begin_new_text(sel);
+                        }
+                    }
                     Tool::Rect | Tool::Spotlight | Tool::Line | Tool::Arrow | Tool::Freehand => {
                         if !sel.contains_inclusive(self.pointer) {
                             return;
@@ -307,7 +559,7 @@ impl State {
                                 color,
                                 width,
                             },
-                            Tool::Select => unreachable!(),
+                            Tool::Select | Tool::Text => unreachable!(),
                         };
                         self.drag = Some(DragAction::DrawAnnotation { start, kind });
                     }
@@ -322,6 +574,14 @@ impl State {
     }
 
     fn double_click(&mut self, shift: bool) {
+        if self.mode == Mode::Ready
+            && self.toolbar.tool == Tool::Select
+            && let Some(id) = self.annotations.hit_text(self.pointer, self.scale)
+        {
+            self.begin_editing_text(id);
+            self.dirty = true;
+            return;
+        }
         if self.mode == Mode::Ready {
             let on_toolbar = self
                 .cached_layout
@@ -427,6 +687,7 @@ impl State {
                                 }
                             }
                         }
+                        AnnotationKind::Text { .. } => {}
                     }
                 }
                 self.drag = Some(DragAction::DrawAnnotation { start, kind });
@@ -569,6 +830,7 @@ impl State {
     fn activate_toolbar_hit(&mut self, hit: ToolbarHit) {
         match hit {
             ToolbarHit::Tool(tool) => {
+                self.commit_text_session();
                 self.toolbar.set_tool(tool);
                 if tool != Tool::Select {
                     self.annotations.selected_id = None;
@@ -578,10 +840,16 @@ impl State {
                 self.toolbar.subbar_open = !self.toolbar.subbar_open;
             }
             ToolbarHit::Undo => {
-                self.annotations.undo();
+                if let Some(session) = self.text_session.as_mut() {
+                    session.revert_to_baseline();
+                } else {
+                    self.annotations.undo();
+                }
             }
             ToolbarHit::Redo => {
-                self.annotations.redo();
+                if self.text_session.is_none() {
+                    self.annotations.redo();
+                }
             }
             ToolbarHit::Cancel => {
                 self.cancelled = true;
@@ -591,7 +859,9 @@ impl State {
             }
             ToolbarHit::ColorSwatch(color) => {
                 self.toolbar.color = color;
-                if self.toolbar.tool == Tool::Select
+                if let Some(session) = self.text_session.as_mut() {
+                    session.color = color;
+                } else if self.toolbar.tool == Tool::Select
                     && self
                         .annotations
                         .selected()
@@ -611,7 +881,10 @@ impl State {
             }
             ToolbarHit::StrokeWidth(width) => {
                 self.toolbar.width = width;
-                if self.toolbar.tool == Tool::Select
+                if let Some(session) = self.text_session.as_mut() {
+                    session.width = width;
+                    session.font_px = width.text_dip() * self.scale as f32;
+                } else if self.toolbar.tool == Tool::Select
                     && self
                         .annotations
                         .selected()
@@ -670,6 +943,10 @@ impl State {
     }
 
     fn key_down(&mut self, vk: u16, ctrl: bool, shift: bool, alt: bool) {
+        if self.text_session.is_some() {
+            self.text_key_down(vk, ctrl, shift);
+            return;
+        }
         if vk == VK_ESCAPE.0 {
             if self.drag.is_some() {
                 self.clear_drag();
@@ -731,6 +1008,7 @@ impl State {
                 0x4C => Some(Tool::Line),      // L
                 0x41 => Some(Tool::Arrow),     // A
                 0x50 => Some(Tool::Freehand),  // P
+                0x54 => Some(Tool::Text),      // T
                 _ => None,
             };
             if let Some(tool) = next_tool {
@@ -798,6 +1076,22 @@ impl State {
         {
             return handle_cursor(handle);
         }
+        let over_text = self
+            .text_session
+            .as_ref()
+            .is_some_and(|session| session.contains_point(self.pointer, self.scale))
+            || self
+                .annotations
+                .hit_text(self.pointer, self.scale)
+                .is_some();
+        if over_text
+            || (self.toolbar.tool == Tool::Text
+                && self
+                    .selection
+                    .is_some_and(|sel| sel.contains_inclusive(self.pointer)))
+        {
+            return CursorKind::IBeam;
+        }
         if self.toolbar.tool == Tool::Select {
             if self
                 .annotations
@@ -821,6 +1115,24 @@ fn handle_cursor(handle: Handle) -> CursorKind {
         Handle::TopRight | Handle::BottomLeft => CursorKind::SizeNeSw,
         Handle::Top | Handle::Bottom => CursorKind::SizeNs,
         Handle::Left | Handle::Right => CursorKind::SizeWe,
+    }
+}
+
+fn composition_string(context: HIMC, kind: IME_COMPOSITION_STRING) -> String {
+    // SAFETY: `context` is a live IME context owned by the caller.
+    unsafe {
+        let bytes = ImmGetCompositionStringW(context, kind, None, 0);
+        if bytes <= 0 {
+            return String::new();
+        }
+        let mut units = vec![0u16; (bytes as usize) / 2];
+        let written =
+            ImmGetCompositionStringW(context, kind, Some(units.as_mut_ptr().cast()), bytes as u32);
+        if written <= 0 {
+            return String::new();
+        }
+        let count = ((written as usize) / 2).min(units.len());
+        String::from_utf16_lossy(&units[..count])
     }
 }
 
@@ -904,6 +1216,7 @@ unsafe extern "system" fn window_proc(
                         CursorKind::SizeNeSw => IDC_SIZENESW,
                         CursorKind::SizeNs => IDC_SIZENS,
                         CursorKind::SizeWe => IDC_SIZEWE,
+                        CursorKind::IBeam => IDC_IBEAM,
                     };
                     if let Ok(cursor) = LoadCursorW(None, id) {
                         SetCursor(Some(cursor));
@@ -926,7 +1239,32 @@ unsafe extern "system" fn window_proc(
                         key_down_now(VK_SHIFT),
                         key_down_now(VK_MENU),
                     );
+                    if state.text_session.is_some() {
+                        state.position_ime(window);
+                    }
                     return LRESULT(0);
+                }
+                WM_CHAR => {
+                    if state.text_session.is_some() {
+                        let unit = wparam.0 as u16;
+                        if let Some(session) = state.text_session.as_mut() {
+                            if unit == u16::from(b'\r') || unit == u16::from(b'\n') {
+                                session.insert_str("\n");
+                            } else if unit >= 0x20 {
+                                session.push_utf16_unit(unit);
+                            }
+                        }
+                        state.dirty = true;
+                        state.position_ime(window);
+                        return LRESULT(0);
+                    }
+                }
+                WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION => {
+                    if state.text_session.is_some() {
+                        state.apply_ime(window, message, lparam);
+                    }
+                    // IME messages must reach DefWindowProc so the candidate window tracks this HWND.
+                    return DefWindowProcW(window, message, wparam, lparam);
                 }
                 WM_LBUTTONDOWN => {
                     let shift = key_down_now(VK_SHIFT);
@@ -1004,6 +1342,7 @@ impl Overlay {
             drag: None,
             confirming_double_click: false,
             annotations: AnnotationStore::default(),
+            text_session: None,
             toolbar: ToolbarState::default(),
             cached_layout: None,
             cancelled: false,
@@ -1086,6 +1425,7 @@ impl Overlay {
             drag: None,
             confirming_double_click: false,
             annotations: AnnotationStore::default(),
+            text_session: None,
             toolbar: ToolbarState::default(),
             cached_layout: None,
             cancelled: false,
@@ -1151,6 +1491,7 @@ impl Overlay {
             self.state.phase(),
             &self.state.annotations,
             self.state.draft(),
+            self.state.text_session.as_ref(),
             toolbar_pair,
         )
     }
@@ -1165,6 +1506,7 @@ impl Overlay {
         self.state.confirming_double_click = false;
         self.state.windows.clear();
         self.state.annotations.reset();
+        self.state.text_session = None;
         self.state.toolbar.reset();
         self.state.cached_layout = None;
         self.state.capture = None;
@@ -1202,6 +1544,7 @@ impl Overlay {
                     self.state.pointer,
                     presenter::Phase::Capture,
                     &self.state.annotations,
+                    None,
                     None,
                     None,
                 )?;

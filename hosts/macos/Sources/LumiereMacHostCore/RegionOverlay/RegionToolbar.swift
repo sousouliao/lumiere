@@ -47,6 +47,10 @@ struct ToolbarState: Equatable, Sendable {
     tool == .spotlight || (tool == .select && store.selectedItem?.kind.isSpotlight == true)
   }
 
+  func isTextContext(store: AnnotationStore) -> Bool {
+    tool == .text || (tool == .select && store.selectedItem?.kind.isText == true)
+  }
+
   func subbarMode(store: AnnotationStore) -> ToolbarSubbarMode? {
     guard subbarOpen else { return nil }
     return isSpotlightContext(store: store) ? .spotlight : .stroke
@@ -97,11 +101,11 @@ struct ToolbarLayout: Equatable, Sendable {
   ) -> ToolbarLayout {
     let subbarMode = state.subbarMode(store: store)
 
-    // Primary bar: 5 tools (4 gaps) | 1 attr (0 gaps) | 2 undo/redo (1 gap) | cancel + confirm (1 gap)
+    // Primary bar: 6 tools (5 gaps) | 1 attr | undo/redo (1 gap) | cancel + confirm (1 gap)
     let primaryWidth: CGFloat =
       barPaddingX * 2
-      + iconButtonSize * 10
-      + itemGap * 6
+      + iconButtonSize * 11
+      + itemGap * 7
       + dividerWidth * 3
 
     let secondaryWidth: CGFloat? = subbarMode.map { mode in
@@ -448,17 +452,22 @@ enum ToolbarRenderer {
     case .strokeWidth(let stroke):
       let isSelected = state.activeWidth(store: store) == stroke
       drawIconButtonBackground(in: ctx, rect: item.frame, active: isSelected, hovered: isHovered)
-      let d = stroke.indicatorDiameter
-      let dotRect = CGRect(
-        x: item.frame.midX - d * 0.5,
-        y: item.frame.midY - d * 0.5,
-        width: d,
-        height: d
-      )
-      ctx.saveGState()
-      ctx.setFillColor(isSelected ? RegionTheme.accentBase : RegionTheme.textPrimary)
-      ctx.fillEllipse(in: dotRect)
-      ctx.restoreGState()
+      let mark = isSelected ? RegionTheme.accentBase : RegionTheme.textPrimary
+      if state.isTextContext(store: store) {
+        drawTypeSizeMark(in: ctx, rect: item.frame, size: stroke, color: mark)
+      } else {
+        let d = stroke.indicatorDiameter
+        let dotRect = CGRect(
+          x: item.frame.midX - d * 0.5,
+          y: item.frame.midY - d * 0.5,
+          width: d,
+          height: d
+        )
+        ctx.saveGState()
+        ctx.setFillColor(mark)
+        ctx.fillEllipse(in: dotRect)
+        ctx.restoreGState()
+      }
 
     case .spotlightDim(let dim):
       let isSelected = store.spotlightDim == dim
@@ -530,6 +539,34 @@ enum ToolbarRenderer {
 
   // MARK: - Vector Icons
 
+  private static func drawTypeSizeMark(
+    in ctx: CGContext,
+    rect: CGRect,
+    size: AnnotationStrokeWidth,
+    color: CGColor
+  ) {
+    let scale: CGFloat
+    switch size {
+    case .small: scale = 0.72
+    case .medium: scale = 1
+    case .large: scale = 1.28
+    }
+    let cx = rect.midX
+    let cy = rect.midY
+    ctx.saveGState()
+    ctx.setStrokeColor(color)
+    ctx.setLineWidth(1.4)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    ctx.move(to: CGPoint(x: cx - 3.2 * scale, y: cy + 4.0 * scale))
+    ctx.addLine(to: CGPoint(x: cx, y: cy - 4.4 * scale))
+    ctx.addLine(to: CGPoint(x: cx + 3.2 * scale, y: cy + 4.0 * scale))
+    ctx.move(to: CGPoint(x: cx - 1.7 * scale, y: cy + 1.0 * scale))
+    ctx.addLine(to: CGPoint(x: cx + 1.7 * scale, y: cy + 1.0 * scale))
+    ctx.strokePath()
+    ctx.restoreGState()
+  }
+
   private static func drawToolIcon(
     in ctx: CGContext,
     tool: AnnotationTool,
@@ -584,6 +621,13 @@ enum ToolbarRenderer {
         control1: CGPoint(x: cx - 2, y: cy - 6),
         control2: CGPoint(x: cx + 2, y: cy + 6)
       )
+      ctx.strokePath()
+
+    case .text:
+      ctx.move(to: CGPoint(x: cx - 5, y: cy - 5))
+      ctx.addLine(to: CGPoint(x: cx + 5, y: cy - 5))
+      ctx.move(to: CGPoint(x: cx, y: cy - 5))
+      ctx.addLine(to: CGPoint(x: cx, y: cy + 5.5))
       ctx.strokePath()
 
     case .select:

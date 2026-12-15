@@ -9,6 +9,7 @@ use windows::{
         Graphics::{
             Direct2D::{Common::*, *},
             Direct3D11::*,
+            DirectWrite::*,
             Dxgi::{Common::*, IDXGIDevice, IDXGISurface},
         },
     },
@@ -24,6 +25,7 @@ pub(crate) enum Tool {
     Line,
     Arrow,
     Freehand,
+    Text,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +89,14 @@ impl StrokeWidth {
             Self::Small => 2.0,
             Self::Medium => 3.5,
             Self::Large => 6.0,
+        }
+    }
+
+    pub fn text_dip(self) -> f32 {
+        match self {
+            Self::Small => 15.0,
+            Self::Medium => 22.0,
+            Self::Large => 32.0,
         }
     }
 }
@@ -155,6 +165,15 @@ pub(crate) enum AnnotationKind {
         color: InkColor,
         width: StrokeWidth,
     },
+    Text {
+        origin: (f64, f64),
+        wrap_width: f64,
+        text: String,
+        color: InkColor,
+        width: StrokeWidth,
+        /// Em size in preview pixels. Equals `width.text_dip() * dpi_scale`.
+        font_px: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +194,10 @@ impl AnnotationKind {
         matches!(self, Self::Spotlight { .. })
     }
 
+    pub fn is_text(&self) -> bool {
+        matches!(self, Self::Text { .. })
+    }
+
     pub fn is_meaningful(&self, scale: f64) -> bool {
         let min_span = 4.0 * scale;
         match self {
@@ -187,6 +210,7 @@ impl AnnotationKind {
                 (dx * dx + dy * dy).sqrt() >= 8.0 * scale
             }
             Self::Freehand { points, .. } => points.len() >= 2,
+            Self::Text { text, .. } => !super::text::text_is_blank(text),
         }
     }
 
@@ -219,6 +243,10 @@ impl AnnotationKind {
                     p.0 += dx;
                     p.1 += dy;
                 }
+            }
+            Self::Text { origin, .. } => {
+                origin.0 += dx;
+                origin.1 += dy;
             }
         }
         true
@@ -260,6 +288,13 @@ impl AnnotationKind {
                     }
                 }
             }
+            Self::Text {
+                origin,
+                wrap_width,
+                text,
+                font_px,
+                ..
+            } => super::text::ink_rect(*origin, *wrap_width, text, *font_px),
         }
     }
 
@@ -287,7 +322,7 @@ impl AnnotationKind {
                 (AnnotationHandle::ArrowStart, *start),
                 (AnnotationHandle::ArrowEnd, *end),
             ],
-            Self::Freehand { .. } => Vec::new(),
+            Self::Freehand { .. } | Self::Text { .. } => Vec::new(),
         }
     }
 
@@ -381,6 +416,16 @@ impl AnnotationKind {
                     .windows(2)
                     .any(|seg| point_segment_distance(point, seg[0], seg[1]) <= tol)
             }
+            Self::Text { .. } => {
+                let bounds = self.bounds();
+                Rect {
+                    left: bounds.left - pad,
+                    top: bounds.top - pad,
+                    right: bounds.right + pad,
+                    bottom: bounds.bottom + pad,
+                }
+                .contains_inclusive(point)
+            }
         }
     }
 
@@ -389,7 +434,8 @@ impl AnnotationKind {
             Self::Rect { color, .. }
             | Self::Line { color, .. }
             | Self::Arrow { color, .. }
-            | Self::Freehand { color, .. } => {
+            | Self::Freehand { color, .. }
+            | Self::Text { color, .. } => {
                 let changed = *color != next;
                 *color = next;
                 changed
@@ -408,9 +454,30 @@ impl AnnotationKind {
                 *width = next;
                 changed
             }
+            Self::Text { width, font_px, .. } => {
+                let changed = *width != next;
+                if changed {
+                    let old = width.text_dip();
+                    if old > 0.0 {
+                        *font_px *= next.text_dip() / old;
+                    }
+                    *width = next;
+                }
+                changed
+            }
             Self::Spotlight { .. } => false,
         }
     }
+}
+
+pub(crate) struct TextCommit {
+    pub replacing: Option<u64>,
+    pub origin: (f64, f64),
+    pub wrap_width: f64,
+    pub text: String,
+    pub color: InkColor,
+    pub width: StrokeWidth,
+    pub font_px: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -486,6 +553,40 @@ impl AnnotationStore {
         self.items.push(Annotation { id, kind });
         self.selected_id = Some(id);
         id
+    }
+
+    /// Writes one text annotation. Blank text discards a new item and deletes an
+    /// existing one. A real change is a single undo checkpoint.
+    pub fn commit_text(&mut self, commit: TextCommit) -> Option<u64> {
+        if super::text::text_is_blank(&commit.text) {
+            if let Some(id) = commit.replacing {
+                self.selected_id = Some(id);
+                self.delete_selected();
+            }
+            return None;
+        }
+        let kind = AnnotationKind::Text {
+            origin: commit.origin,
+            wrap_width: commit.wrap_width,
+            text: commit.text,
+            color: commit.color,
+            width: commit.width,
+            font_px: commit.font_px,
+        };
+        if let Some(id) = commit.replacing {
+            let Some(pos) = self.items.iter().position(|item| item.id == id) else {
+                return Some(self.add(kind));
+            };
+            if self.items[pos].kind == kind {
+                self.selected_id = Some(id);
+                return Some(id);
+            }
+            self.push_undo_checkpoint();
+            self.items[pos].kind = kind;
+            self.selected_id = Some(id);
+            return Some(id);
+        }
+        Some(self.add(kind))
     }
 
     pub fn undo(&mut self) -> bool {
@@ -569,6 +670,14 @@ impl AnnotationStore {
         true
     }
 
+    pub fn hit_text(&self, point: (f64, f64), scale: f64) -> Option<u64> {
+        self.hit_test(point, scale).filter(|&id| {
+            self.items
+                .iter()
+                .any(|item| item.id == id && item.kind.is_text())
+        })
+    }
+
     /// Hit-test topmost vector strokes first, then spotlight cutouts underneath.
     pub fn hit_test(&self, point: (f64, f64), scale: f64) -> Option<u64> {
         if let Some(hit) = self
@@ -633,12 +742,15 @@ pub(crate) struct RenderStyle {
     pub show_selection_chrome: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_annotations(
     context: &ID2D1DeviceContext,
     resources: &RenderResources,
+    text_factory: &windows::Win32::Graphics::DirectWrite::IDWriteFactory,
     selection: Rect,
     store: &AnnotationStore,
     draft: Option<&AnnotationKind>,
+    preview: Option<&super::text::TextSession>,
     style: RenderStyle,
 ) -> Result<()> {
     let RenderStyle {
@@ -726,15 +838,36 @@ pub(crate) fn draw_annotations(
             }
         }
 
-        // Layer 2: Vector strokes (Rect, Line, Arrow, Freehand).
-        for kind in store.items.iter().map(|i| &i.kind).chain(draft) {
+        // Strokes first, then text, so a later stroke cannot cover an earlier label.
+        let editing = preview.and_then(|session| session.replacing);
+        for item in store
+            .items
+            .iter()
+            .filter(|item| Some(item.id) != editing && !item.kind.is_text())
+        {
+            draw_vector_kind(context, &factory, resources, &item.kind, origin, scale)?;
+        }
+        if let Some(kind) = draft {
             draw_vector_kind(context, &factory, resources, kind, origin, scale)?;
+        }
+        for item in store
+            .items
+            .iter()
+            .filter(|item| Some(item.id) != editing && item.kind.is_text())
+        {
+            draw_text_kind(context, text_factory, resources, &item.kind, origin, scale)?;
+        }
+        if let Some(session) = preview {
+            draw_text_session(context, text_factory, resources, session, origin, scale)?;
         }
 
         context.PopAxisAlignedClip();
 
         // Layer 3: Interactive selection outline & edit handles (preview only).
-        if show_selection_chrome && let Some(selected) = store.selected() {
+        if show_selection_chrome
+            && let Some(selected) = store.selected()
+            && Some(selected.id) != editing
+        {
             draw_selection_chrome(context, resources, selected, origin, scale)?;
         }
         Ok(())
@@ -894,6 +1027,175 @@ unsafe fn draw_vector_kind(
                 sink.Close()?;
                 context.DrawGeometry(&path, brush, stroke, Some(&resources.round_stroke));
             }
+            AnnotationKind::Text { .. } => {}
+        }
+        Ok(())
+    }
+}
+
+unsafe fn draw_text_kind(
+    context: &ID2D1DeviceContext,
+    factory: &IDWriteFactory,
+    resources: &RenderResources,
+    kind: &AnnotationKind,
+    origin: (f64, f64),
+    scale: f32,
+) -> Result<()> {
+    let AnnotationKind::Text {
+        origin: text_origin,
+        wrap_width,
+        text,
+        color,
+        font_px,
+        ..
+    } = kind
+    else {
+        return Ok(());
+    };
+    // SAFETY: Caller owns the active Direct2D draw and the DirectWrite factory.
+    unsafe {
+        draw_text_run(
+            context,
+            factory,
+            resources,
+            text,
+            *text_origin,
+            *wrap_width,
+            *color,
+            *font_px,
+            None,
+            None,
+            None,
+            origin,
+            scale,
+        )
+    }
+}
+
+unsafe fn draw_text_session(
+    context: &ID2D1DeviceContext,
+    factory: &IDWriteFactory,
+    resources: &RenderResources,
+    session: &super::text::TextSession,
+    origin: (f64, f64),
+    scale: f32,
+) -> Result<()> {
+    let display = session.display();
+    // SAFETY: Caller owns the active Direct2D draw and the DirectWrite factory.
+    unsafe {
+        draw_text_run(
+            context,
+            factory,
+            resources,
+            &display.text,
+            session.origin,
+            session.wrap_width,
+            session.color,
+            session.font_px,
+            display.marked,
+            display.selection,
+            Some(display.caret_utf16),
+            origin,
+            scale,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_text_run(
+    context: &ID2D1DeviceContext,
+    factory: &IDWriteFactory,
+    resources: &RenderResources,
+    text: &str,
+    text_origin: (f64, f64),
+    wrap_width: f64,
+    color: InkColor,
+    font_px: f32,
+    marked: Option<(usize, usize)>,
+    selection: Option<(usize, usize)>,
+    caret: Option<usize>,
+    origin: (f64, f64),
+    scale: f32,
+) -> Result<()> {
+    // SAFETY: Caller owns the Direct2D draw and the DirectWrite factory.
+    unsafe {
+        if text.is_empty() {
+            if !resources.is_export && caret.is_some() && selection.is_none() {
+                let caret_rect = D2D_RECT_F {
+                    left: (text_origin.0 - origin.0) as f32,
+                    top: (text_origin.1 - origin.1) as f32,
+                    right: (text_origin.0 - origin.0) as f32 + scale.max(1.0),
+                    bottom: (text_origin.1 - origin.1) as f32 + font_px * 1.25,
+                };
+                context.FillRectangle(&caret_rect, resources.ink_brush(color));
+            }
+            return Ok(());
+        }
+        let layout = super::text::create_layout(factory, text, wrap_width, font_px)?;
+        if let Some((start, len)) = marked.filter(|(_, len)| *len > 0) {
+            layout.SetUnderline(
+                true,
+                DWRITE_TEXT_RANGE {
+                    startPosition: start as u32,
+                    length: len as u32,
+                },
+            )?;
+        }
+        let brush = resources.ink_brush(color);
+        let x = (text_origin.0 - origin.0) as f32;
+        let y = (text_origin.1 - origin.1) as f32;
+        if let Some((start, len)) = selection.filter(|(_, len)| *len > 0) {
+            let mut hit = DWRITE_HIT_TEST_METRICS::default();
+            let mut sx = 0.0f32;
+            let mut sy = 0.0f32;
+            if layout
+                .HitTestTextPosition(start as u32, false, &mut sx, &mut sy, &mut hit)
+                .is_ok()
+            {
+                let mut ex = sx;
+                let mut ey = sy;
+                let mut end_hit = hit;
+                let _ = layout.HitTestTextPosition(
+                    (start + len) as u32,
+                    false,
+                    &mut ex,
+                    &mut ey,
+                    &mut end_hit,
+                );
+                let rect = D2D_RECT_F {
+                    left: x + sx,
+                    top: y + sy,
+                    right: x + ex.max(sx + 1.0),
+                    bottom: y + sy + hit.height.max(font_px),
+                };
+                context.FillRectangle(&rect, &resources.accent_tint);
+            }
+        }
+        context.DrawTextLayout(
+            Vector2 { X: x, Y: y },
+            &layout,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+        );
+        if !resources.is_export
+            && let Some(caret) = caret
+            && selection.is_none()
+        {
+            let mut cx = 0.0f32;
+            let mut cy = 0.0f32;
+            let mut hit = DWRITE_HIT_TEST_METRICS::default();
+            if layout
+                .HitTestTextPosition(caret as u32, false, &mut cx, &mut cy, &mut hit)
+                .is_ok()
+            {
+                let caret_rect = D2D_RECT_F {
+                    left: x + cx,
+                    top: y + cy,
+                    right: x + cx + scale.max(1.0),
+                    bottom: y + cy + hit.height.max(font_px),
+                };
+                context.FillRectangle(&caret_rect, brush);
+            }
         }
         Ok(())
     }
@@ -1007,6 +1309,7 @@ pub(crate) fn composite_export_rgba8(
         context.SetDpi(96.0, 96.0);
 
         let resources = RenderResources::new(&context, 1.0, true)?;
+        let text_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         // Use exact pixel crop bounds so fractional Shift-resized selections never leave an undimmed hairline.
         let crop_bounds = Rect {
             left: f64::from(crop.x),
@@ -1018,8 +1321,10 @@ pub(crate) fn composite_export_rgba8(
         let draw_result = draw_annotations(
             &context,
             &resources,
+            &text_factory,
             crop_bounds,
             store,
+            None,
             None,
             RenderStyle {
                 origin: (f64::from(crop.x), f64::from(crop.y)),
@@ -1215,6 +1520,82 @@ mod tests {
         assert!((snapped.1 - 100.0).abs() < 0.01);
         let diag = constrain_arrow_angle((100.0, 100.0), (190.0, 185.0));
         assert!(((diag.0 - 100.0) - (diag.1 - 100.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn text_commit_is_one_undo_step_and_blank_text_is_discarded() {
+        let mut store = AnnotationStore::default();
+        let id = store
+            .commit_text(TextCommit {
+                replacing: None,
+                origin: (20.0, 30.0),
+                wrap_width: 180.0,
+                text: "Hi".to_string(),
+                color: InkColor::Coral,
+                width: StrokeWidth::Medium,
+                font_px: 22.0,
+            })
+            .expect("text");
+        assert!(store.can_undo());
+        store.commit_text(TextCommit {
+            replacing: Some(id),
+            origin: (20.0, 30.0),
+            wrap_width: 180.0,
+            text: "Hi!".to_string(),
+            color: InkColor::Coral,
+            width: StrokeWidth::Medium,
+            font_px: 22.0,
+        });
+        assert!(store.undo());
+        match &store.items[0].kind {
+            AnnotationKind::Text { text, .. } => assert_eq!(text, "Hi"),
+            _ => panic!("expected text"),
+        }
+        assert!(store.undo());
+        assert!(store.items.is_empty());
+
+        let mut blank = AnnotationStore::default();
+        assert!(
+            blank
+                .commit_text(TextCommit {
+                    replacing: None,
+                    origin: (0.0, 0.0),
+                    wrap_width: 120.0,
+                    text: " \n".to_string(),
+                    color: InkColor::Chalk,
+                    width: StrokeWidth::Small,
+                    font_px: 15.0,
+                })
+                .is_none()
+        );
+        assert!(!blank.can_undo());
+
+        let mut kind = AnnotationKind::Text {
+            origin: (10.0, 10.0),
+            wrap_width: 200.0,
+            text: "Hi".to_string(),
+            color: InkColor::Coral,
+            width: StrokeWidth::Medium,
+            font_px: 22.0,
+        };
+        let selection = Rect {
+            left: 0.0,
+            top: 0.0,
+            right: 80.0,
+            bottom: 80.0,
+        };
+        assert!(kind.translate_clamped((5000.0, 0.0), selection));
+        let bounds = kind.bounds();
+        match &kind {
+            AnnotationKind::Text { wrap_width, .. } => {
+                assert!((*wrap_width - 200.0).abs() < 0.01);
+            }
+            _ => panic!("expected text"),
+        }
+        assert!(bounds.right <= selection.right + 0.01);
+        assert!(bounds.left >= selection.left - 0.01);
+        assert!(kind.hit_test((bounds.left + 2.0, bounds.top + 2.0), 1.0));
+        assert!(!kind.hit_test((10.0, 400.0), 1.0));
     }
 
     #[test]

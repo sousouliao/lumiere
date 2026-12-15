@@ -1,7 +1,7 @@
 # Current Project State
 
 - Updated: 2026-12-15
-- Source frontier: Desktop shell migrated from Tauri 2 to Electron (`electron-vite` + `electron-builder` + `electron-updater`), with both Windows Rust Host (`hosts/windows`) and macOS Swift ScreenCaptureKit Host (`hosts/macos`, now including window snapping, 8-way selection adjustment, and native inline annotation) integrated over the shared v5/v6 JSONL protocol.
+- Source frontier: Desktop shell migrated from Tauri 2 to Electron (`electron-vite` + `electron-builder` + `electron-updater`), with both Windows Rust Host (`hosts/windows`) and macOS Swift ScreenCaptureKit Host (`hosts/macos`, now including window snapping, 8-way selection adjustment, and native inline annotation including Text) integrated over the shared v5/v6 JSONL protocol.
 - Public release: [v0.13.2](https://github.com/sousouliao/lumiere/releases/tag/v0.13.2) (Windows x64 Electron NSIS build; commit `1238407`, verified via release run `47150037346`).
 
 ## Product
@@ -19,7 +19,7 @@ on close. The custom dark tray menu window is preloaded and reused.
 ## Verification
 
 On macOS (arm64, macOS 27.2, Swift 6.4):
-- `swift test --package-path hosts/macos`: **41/41 passed**
+- `swift test --package-path hosts/macos`: **55 tests passed**, including text placement, blank discard, one-step undo, hit testing, upright Core Text drawing, and sRGB composite of committed text
 - `swift build -c release --package-path hosts/macos` + live JSONL `getCapabilities` handshake: returned `hostStatus: "available"`, `captureModes: ["region", "display"]`, `platform: "macos"`
 - `pnpm check` (layout, release metadata, icons, ESLint `--max-warnings 0`, Prettier, TypeScript node + web): **passed**
 - `pnpm test`: **9 files / 69 tests passed**
@@ -34,5 +34,5 @@ On Windows (x64, Rust 1.96.0 + GitHub Actions `release.yml` run `47150037346`):
 
 ## Next action
 
-- **macOS**: Pull `main`, run `swift test --package-path hosts/macos` and `pnpm package:mac`, then verify window snapping, 8-way selection adjustment, inline annotation tools, and HDR/Retina export.
-- **Windows**: On a named HDR machine, confirm [Issue #38](https://github.com/sousouliao/lumiere/issues/38): region capture no longer shows the NVIDIA Alt+Z banner and the freeze is only a still frame; revert the composition presenter if the picture changes. Then install `Lumiere-Setup-0.13.2-x64.exe` and verify crisp 4K NSIS setup, non-system default install path, taskbar-theme tray icon rendering, tray popup, global shortcuts, Display/Region HDR capture, launch at login, and `electron-updater`.
+- **macOS**: In a region capture, confirm the text tool's IME candidate window sits on the caret, then export a line of Chinese text. `swift test --package-path hosts/macos` already covers placement, undo, upright drawing, and composite.
+- **Windows**: On a named machine, verify [Issue #39](https://github.com/sousouliao/lumiere/issues/39): text input, IME candidate position, and exported glyphs. DirectWrite layout tests are in the Windows crate and have not been run here. [Issue #38](https://github.com/sousouliao/lumiere/issues/38) remains open for the NVIDIA Alt+Z banner and HDR freeze appearance.

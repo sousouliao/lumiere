@@ -13,6 +13,7 @@ enum RegionRenderer {
     let isSelectionReady: Bool
     let store: AnnotationStore
     let draftAnnotation: AnnotationKind?
+    let textSession: TextSession?
     let toolbarState: ToolbarState
     let toolbarLayout: ToolbarLayout?
   }
@@ -41,7 +42,8 @@ enum RegionRenderer {
         items: renderItems,
         spotlightDim: state.store.spotlightDim,
         selectedID: state.isSelectionReady ? state.store.selectedID : nil,
-        isExport: false
+        isExport: false,
+        preview: state.textSession
       )
 
       drawSelectionFrame(
@@ -102,9 +104,10 @@ enum RegionRenderer {
     items: [AnnotationItem],
     spotlightDim: SpotlightDim,
     selectedID: UInt64?,
-    isExport: Bool
+    isExport: Bool,
+    preview: TextSession? = nil
   ) {
-    guard !items.isEmpty else { return }
+    guard !items.isEmpty || preview != nil else { return }
 
     ctx.saveGState()
     ctx.clip(to: selection)
@@ -143,13 +146,23 @@ enum RegionRenderer {
       }
     }
 
-    // 2. Render vector strokes in creation order above Spotlights.
-    for item in items {
+    // 2. Vector strokes, then committed text, then the open editing session.
+    for item in items where item.id != preview?.replacingID && !item.kind.isText {
       drawVectorAnnotation(in: ctx, kind: item.kind)
+    }
+    for item in items where item.id != preview?.replacingID && item.kind.isText {
+      RegionTextLayout.draw(item.kind, in: ctx, showCaret: false)
+    }
+    if let preview, !isExport {
+      RegionTextLayout.draw(preview, in: ctx)
     }
 
     // 3. Render selection handles for the currently selected annotation (preview only).
-    if !isExport, let selectedID, let selected = items.first(where: { $0.id == selectedID }) {
+    if !isExport,
+      let selectedID,
+      selectedID != preview?.replacingID,
+      let selected = items.first(where: { $0.id == selectedID })
+    {
       drawSelectedAnnotationChrome(in: ctx, kind: selected.kind)
     }
 
@@ -359,6 +372,9 @@ enum RegionRenderer {
         ctx.addLine(to: pt)
       }
       ctx.strokePath()
+
+    case .text:
+      break
     }
 
     ctx.restoreGState()
@@ -384,7 +400,7 @@ enum RegionRenderer {
       drawCircularHandle(in: ctx, at: start, size: handleSize)
       drawCircularHandle(in: ctx, at: end, size: handleSize)
 
-    case .freehand:
+    case .freehand, .text:
       let box = kind.boundingBox().insetBy(dx: -4, dy: -4)
       ctx.setStrokeColor(RegionTheme.accentBase)
       ctx.setLineWidth(1)

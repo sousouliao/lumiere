@@ -16,7 +16,7 @@ clipboard and folder workflows without claiming HDR preservation.
 
 - Shared main-window, tray, and configured-shortcut capture entry points.
 - Region capture with drag-to-select, window snap, adjustable selection bounds, and
-  inline native annotation (`Rect`, `Spotlight`, `Line`, `Arrow`, `Freehand`).
+  inline native annotation (`Rect`, `Spotlight`, `Line`, `Arrow`, `Freehand`, `Text`).
 - Display capture for the active target.
 - Platform-native HDR-aware capture through Windows Graphics Capture.
 - Clipboard, folder, and both-target output.
@@ -46,7 +46,7 @@ clipboard and folder workflows without claiming HDR preservation.
 
 - Broad or universal HDR-preserved export guarantees.
 - P3 or HDR10 as normal supported user-selectable modes.
-- General standalone image editing, text/mosaic tools, gallery/history, cloud upload, or sharing.
+- General standalone image editing, mosaic, gallery/history, cloud upload, or sharing.
 - Onboarding or telemetry.
 - Universal display-topology, viewer, DPI, accessibility, or long-run certification.
 

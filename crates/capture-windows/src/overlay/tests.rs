@@ -38,6 +38,7 @@ fn interaction() -> State {
         drag: None,
         confirming_double_click: false,
         annotations: AnnotationStore::default(),
+        text_session: None,
         toolbar: ToolbarState::default(),
         cached_layout: None,
         cancelled: false,
