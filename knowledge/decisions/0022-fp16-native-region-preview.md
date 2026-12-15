@@ -4,15 +4,20 @@ Date: 2026-10-11
 
 Tracking: [GitHub Issue #36](https://github.com/sousouliao/lumiere/issues/36)
 
-Status: Implemented; physical SDR/HDR appearance and shell latency acceptance pending.
+Status: The scRGB invariant remains. The HWND independent-flip mechanism below is
+superseded by [ADR 0024](0024-opaque-scrgb-composition-preview.md).
 
 ## Decision
 
-Windows Region preview presents the retained WGC RGBA16F/scRGB frame through an
-independent FP16 flip-model swap chain with `RGB_FULL_G10_NONE_P709` color space.
-Each redraw copies the immutable source on the GPU, then draws selection UI into
-the independent back buffer. The unmasked background is neither tone-mapped nor
-normalized a second time. The overlay remains full-resolution and capture-on-demand.
+Windows Region preview presents the retained WGC RGBA16F/scRGB frame at full
+resolution with `RGB_FULL_G10_NONE_P709`. Each redraw copies the immutable source
+on the GPU, then draws selection UI into that preview buffer. The unmasked
+background is neither tone-mapped nor normalized a second time. The overlay
+remains full-resolution and capture-on-demand.
+
+The mechanism chosen here was an HWND independent FP16 flip-model swap chain.
+[ADR 0024](0024-opaque-scrgb-composition-preview.md) replaces that chain. This
+decision still owns the scRGB invariant and the export boundary.
 
 UI token colors are decoded from sRGB to linear values and scaled to the target's
 SDR white level. That scale is updated when the cached presenter attaches a new

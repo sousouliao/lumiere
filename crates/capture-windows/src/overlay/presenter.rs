@@ -7,15 +7,17 @@ use super::{
 use crate::graphics::Device;
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{E_FAIL, HWND},
         Graphics::{
             Direct2D::{Common::*, *},
-            Direct3D11::ID3D11Texture2D,
+            Direct3D::{Fxc::*, *},
+            Direct3D11::*,
+            DirectComposition::*,
             DirectWrite::*,
             Dxgi::{Common::*, *},
         },
     },
-    core::{Interface, Result, w},
+    core::{Error, Interface, Result, s, w},
 };
 use windows_numerics::Vector2;
 
@@ -28,9 +30,12 @@ pub(super) enum Phase {
 }
 
 pub(super) struct Presenter {
-    swap: IDXGISwapChain1,
-    immediate: windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext,
+    coverage: Coverage,
+    composition: Composition,
+    plate: ID2D1Bitmap1,
     context: ID2D1DeviceContext,
+    swap: IDXGISwapChain1,
+    immediate: ID3D11DeviceContext,
     source: Option<ID3D11Texture2D>,
     target: ID3D11Texture2D,
     text_factory: IDWriteFactory,
@@ -57,9 +62,8 @@ impl Presenter {
         unsafe {
             let dxgi: IDXGIDevice = device.native.cast()?;
             let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            let swap = factory.CreateSwapChainForHwnd(
+            let swap = factory.CreateSwapChainForComposition(
                 &device.native,
-                window,
                 &DXGI_SWAP_CHAIN_DESC1 {
                     Width: width,
                     Height: height,
@@ -72,23 +76,29 @@ impl Presenter {
                     BufferCount: 2,
                     Scaling: DXGI_SCALING_STRETCH,
                     SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                    AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                    AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                     ..Default::default()
                 },
-                None,
                 None,
             )?;
             swap.cast::<IDXGISwapChain3>()?
                 .SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709)?;
+            let composition_device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
+            let visual = composition_device.CreateVisual()?;
+            visual.SetContent(&swap)?;
+            let composition_target = composition_device.CreateTargetForHwnd(window, true)?;
+            composition_target.SetRoot(&visual)?;
+            composition_device.Commit()?;
             let target_texture = swap.GetBuffer::<ID3D11Texture2D>(0)?;
+            let coverage = Coverage::new(&device.native, &target_texture, width, height)?;
             let context = D2D1CreateDevice(&dxgi, None)?
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            let target = context.CreateBitmapFromDxgiSurface(
+            let plate = context.CreateBitmapFromDxgiSurface(
                 &swap.GetBuffer::<IDXGISurface>(0)?,
                 Some(&D2D1_BITMAP_PROPERTIES1 {
                     pixelFormat: D2D1_PIXEL_FORMAT {
                         format: DXGI_FORMAT_R16G16B16A16_FLOAT,
-                        alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                     },
                     dpiX: 96.0,
                     dpiY: 96.0,
@@ -96,7 +106,7 @@ impl Presenter {
                     ..Default::default()
                 }),
             )?;
-            context.SetTarget(&target);
+            context.SetTarget(&plate);
             context.SetDpi(96.0, 96.0);
             let text_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let text = text_format(&text_factory, 11.0 * scale, DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -104,9 +114,16 @@ impl Presenter {
             let key_text = text_format(&text_factory, 10.0 * scale, DWRITE_FONT_WEIGHT_MEDIUM)?;
             let resources = RenderResources::new(&context, white_scale, false)?;
             Ok(Self {
+                coverage,
+                composition: Composition {
+                    visual,
+                    _target: composition_target,
+                    _device: composition_device,
+                },
+                plate,
+                context,
                 swap,
                 immediate: device.context.clone(),
-                context,
                 source: Some(surface.clone()),
                 target: target_texture,
                 text_factory,
@@ -247,8 +264,10 @@ impl Presenter {
         unsafe {
             let c = &self.context;
             // Same-size FP16 GPU copy preserves scRGB, including HDR and negative values.
-            // Only the independent swap-chain target receives UI; the frozen source is read-only.
+            // Only this composition plate receives UI; the frozen source is read-only.
             self.immediate.CopyResource(&self.target, source);
+            // Coverage is sealed before Direct2D so translucency is baked into RGB.
+            self.seal_coverage()?;
             c.BeginDraw();
             let draw_result = (|| -> Result<()> {
                 if let Some(r) = selection.filter(|_| phase != Phase::Hover) {
@@ -714,13 +733,156 @@ fn text_format(
 
 impl Drop for Presenter {
     fn drop(&mut self) {
-        // SAFETY: Release context's target reference before its owned swap chain/resources.
+        // SAFETY: Release D2D, visual, and pipeline references before the owned swap chain.
         unsafe {
             self.context.SetTarget(None);
+            let _ = self.composition.visual.SetContent(None);
             self.immediate.ClearState();
             self.immediate.Flush();
         }
     }
+}
+
+struct Composition {
+    visual: IDCompositionVisual,
+    // The target and device stay alive for the visual. Nothing else reads them.
+    _target: IDCompositionTarget,
+    _device: IDCompositionDevice,
+}
+
+struct Coverage {
+    vertex: ID3D11VertexShader,
+    pixel: ID3D11PixelShader,
+    blend: ID3D11BlendState,
+    view: ID3D11RenderTargetView,
+    width: f32,
+    height: f32,
+}
+
+impl Coverage {
+    fn new(
+        device: &ID3D11Device,
+        target: &ID3D11Texture2D,
+        width: u32,
+        height: u32,
+    ) -> Result<Self> {
+        // SAFETY: The worker owns the device and the swap-chain buffer these objects reference.
+        unsafe {
+            let vertex_blob = compile_coverage(s!("vs_main"), s!("vs_4_0"))?;
+            let pixel_blob = compile_coverage(s!("ps_main"), s!("ps_4_0"))?;
+            let mut vertex = None;
+            device.CreateVertexShader(blob_bytes(&vertex_blob), None, Some(&mut vertex))?;
+            let mut pixel = None;
+            device.CreatePixelShader(blob_bytes(&pixel_blob), None, Some(&mut pixel))?;
+            let mut blend_desc = D3D11_BLEND_DESC::default();
+            blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: windows::core::BOOL(1),
+                SrcBlend: D3D11_BLEND_ZERO,
+                DestBlend: D3D11_BLEND_ONE,
+                BlendOp: D3D11_BLEND_OP_ADD,
+                SrcBlendAlpha: D3D11_BLEND_ONE,
+                DestBlendAlpha: D3D11_BLEND_ZERO,
+                BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+            };
+            let mut blend = None;
+            device.CreateBlendState(&blend_desc, Some(&mut blend))?;
+            let mut view = None;
+            device.CreateRenderTargetView(target, None, Some(&mut view))?;
+            Ok(Self {
+                vertex: vertex.ok_or_else(|| Error::new(E_FAIL, "No coverage vertex shader"))?,
+                pixel: pixel.ok_or_else(|| Error::new(E_FAIL, "No coverage pixel shader"))?,
+                blend: blend.ok_or_else(|| Error::new(E_FAIL, "No coverage blend state"))?,
+                view: view.ok_or_else(|| Error::new(E_FAIL, "No coverage render target"))?,
+                width: width as f32,
+                height: height as f32,
+            })
+        }
+    }
+}
+
+impl Presenter {
+    fn seal_coverage(&self) -> Result<()> {
+        // SAFETY: The worker owns the plate, the coverage pipeline, and this immediate context.
+        unsafe {
+            self.context.SetTarget(None);
+            let views = [Some(self.coverage.view.clone())];
+            self.immediate.OMSetRenderTargets(Some(&views), None);
+            self.immediate.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: self.coverage.width,
+                Height: self.coverage.height,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            }]));
+            self.immediate
+                .OMSetBlendState(&self.coverage.blend, None, 0xffff_ffff);
+            self.immediate.IASetInputLayout(None);
+            self.immediate
+                .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            self.immediate.VSSetShader(&self.coverage.vertex, None);
+            self.immediate.PSSetShader(&self.coverage.pixel, None);
+            self.immediate.Draw(3, 0);
+            self.immediate.OMSetRenderTargets(None, None);
+            self.immediate.OMSetBlendState(None, None, 0xffff_ffff);
+            self.immediate.VSSetShader(None, None);
+            self.immediate.PSSetShader(None, None);
+            self.immediate.Flush();
+            self.context.SetTarget(&self.plate);
+        }
+        Ok(())
+    }
+}
+
+const COVERAGE_HLSL: &[u8] = b"\
+struct VsOut { float4 position : SV_Position; };
+VsOut vs_main(uint id : SV_VertexID) {
+    VsOut output;
+    float2 uv = float2(float((id << 1) & 2), float(id & 2));
+    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    return output;
+}
+float4 ps_main() : SV_Target { return float4(0.0, 0.0, 0.0, 1.0); }
+";
+
+fn compile_coverage(
+    entry: windows::core::PCSTR,
+    profile: windows::core::PCSTR,
+) -> Result<ID3DBlob> {
+    let mut code = None;
+    let mut errors = None;
+    // SAFETY: The HLSL bytes outlive this call. The compiler writes into the local blobs.
+    let compiled = unsafe {
+        D3DCompile(
+            COVERAGE_HLSL.as_ptr().cast(),
+            COVERAGE_HLSL.len(),
+            s!("coverage.hlsl"),
+            None,
+            None::<&ID3DInclude>,
+            entry,
+            profile,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0,
+            &mut code,
+            Some(&mut errors),
+        )
+    };
+    if let Err(error) = compiled {
+        let detail = errors
+            .as_ref()
+            .map(|blob| String::from_utf8_lossy(blob_bytes(blob)).trim().to_string());
+        return Err(Error::new(
+            error.code(),
+            detail.unwrap_or_else(|| error.to_string()),
+        ));
+    }
+    code.ok_or_else(|| Error::new(E_FAIL, "Coverage shader produced no bytecode"))
+}
+
+fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
+    // SAFETY: `blob` is a live compiler output. The slice is only used while that blob is borrowed.
+    unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
@@ -757,10 +919,13 @@ mod tests {
             monitor.name, display.range, display.scale
         );
         let texture = device.texture(128, 96, false).unwrap();
-        let pixel: Vec<u8> = [1.5, 0.25, -0.25, 1.0]
-            .into_iter()
-            .flat_map(|v| f16::from_f32(v).to_le_bytes())
-            .collect();
+        let pack = |values: [f32; 4]| -> Vec<u8> {
+            values
+                .into_iter()
+                .flat_map(|v| f16::from_f32(v).to_le_bytes())
+                .collect()
+        };
+        let pixel = pack([1.5, 0.25, -0.25, 1.0]);
         let source = pixel.repeat(128 * 96);
         // SAFETY: Owned same-size texture, initialized bytes and tightly packed FP16 rows.
         unsafe {
@@ -816,10 +981,12 @@ mod tests {
                 if selection.is_some() && phase != Phase::Hover {
                     let outside = expected_pixel(&rendered, 100, 90);
                     let red = f16::from_le_bytes([outside[0], outside[1]]).to_f32();
+                    let alpha = f16::from_le_bytes([outside[6], outside[7]]).to_f32();
                     assert!(
                         (red - 1.5 * 0.45).abs() < 0.002,
-                        "Mask must dim only the independent target"
+                        "Mask must dim only the composition target"
                     );
+                    assert!((alpha - 1.0).abs() < 0.002, "Masked coverage stays opaque");
                 } else {
                     assert_eq!(
                         expected_pixel(&rendered, 100, 90),
@@ -840,5 +1007,29 @@ mod tests {
                 );
             }
         }
+        let partial = pack([1.5, 0.25, -0.25, 0.25]);
+        let partial_source = partial.repeat(128 * 96);
+        // SAFETY: Same owned texture and tightly packed FP16 rows as the fixture above.
+        unsafe {
+            device.context.UpdateSubresource(
+                &frame.texture,
+                0,
+                None,
+                partial_source.as_ptr().cast(),
+                128 * 8,
+                0,
+            );
+        }
+        presenter.attach(&frame.texture, 1.0, 1.0).unwrap();
+        presenter
+            .render(None, (-1.0, -1.0), Phase::Hover, &store, None, None)
+            .unwrap();
+        let sealed = device.readback(&presenter.target, 128, 96, None).unwrap();
+        let expect = pack([1.5, 0.25, -0.25, 1.0]);
+        assert_eq!(
+            expected_pixel(&sealed, 40, 40),
+            expect,
+            "Coverage seal forces alpha to 1 without changing scRGB color"
+        );
     }
 }

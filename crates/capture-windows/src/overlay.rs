@@ -1013,8 +1013,9 @@ impl Overlay {
         let bounds = frame.monitor.bounds;
         // SAFETY: Stable boxed state is kept alive until the owned HWND is destroyed.
         let window = Window(unsafe {
+            // Composition presents this window, so it has no GDI redirection surface.
             CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 PCWSTR(class.name.as_ptr()),
                 w!("Lumiere Region"),
                 WS_POPUP,
