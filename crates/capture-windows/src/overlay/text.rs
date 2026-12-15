@@ -120,12 +120,12 @@ impl TextSession {
     }
 
     pub fn push_utf16_unit(&mut self, unit: u16) {
-        if let Some(high) = self.pending_high.take() {
-            if is_low_surrogate(unit) {
-                let decoded = decode_surrogate(high, unit);
-                self.insert_str(&decoded);
-                return;
-            }
+        if let Some(high) = self.pending_high.take()
+            && is_low_surrogate(unit)
+        {
+            let decoded = decode_surrogate(high, unit);
+            self.insert_str(&decoded);
+            return;
         }
         if is_high_surrogate(unit) {
             self.pending_high = Some(unit);

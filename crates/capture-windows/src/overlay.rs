@@ -364,10 +364,12 @@ impl State {
                 rcArea: Default::default(),
             };
             let _ = ImmSetCompositionWindow(context, &form);
-            let mut font = LOGFONTW::default();
-            font.lfHeight = -session.font_px.round() as i32;
-            font.lfWeight = 400;
-            font.lfCharSet = DEFAULT_CHARSET;
+            let mut font = LOGFONTW {
+                lfHeight: -session.font_px.round() as i32,
+                lfWeight: 400,
+                lfCharSet: DEFAULT_CHARSET,
+                ..Default::default()
+            };
             let name = "Segoe UI".encode_utf16().chain(std::iter::once(0));
             for (index, unit) in name.enumerate().take(31) {
                 font.lfFaceName[index] = unit;
@@ -402,13 +404,13 @@ impl State {
                 return;
             }
             let flags = windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING(lparam.0 as u32);
-            if message == WM_IME_COMPOSITION {
-                if let Some(session) = self.text_session.as_mut() {
-                    if flags.contains(GCS_RESULTSTR) {
-                        session.marked.clear();
-                    } else if flags.contains(GCS_COMPSTR) {
-                        session.marked = composition_string(context, GCS_COMPSTR);
-                    }
+            if message == WM_IME_COMPOSITION
+                && let Some(session) = self.text_session.as_mut()
+            {
+                if flags.contains(GCS_RESULTSTR) {
+                    session.marked.clear();
+                } else if flags.contains(GCS_COMPSTR) {
+                    session.marked = composition_string(context, GCS_COMPSTR);
                 }
             }
             let _ = ImmReleaseContext(window, context);
@@ -572,12 +574,13 @@ impl State {
     }
 
     fn double_click(&mut self, shift: bool) {
-        if self.mode == Mode::Ready && self.toolbar.tool == Tool::Select {
-            if let Some(id) = self.annotations.hit_text(self.pointer, self.scale) {
-                self.begin_editing_text(id);
-                self.dirty = true;
-                return;
-            }
+        if self.mode == Mode::Ready
+            && self.toolbar.tool == Tool::Select
+            && let Some(id) = self.annotations.hit_text(self.pointer, self.scale)
+        {
+            self.begin_editing_text(id);
+            self.dirty = true;
+            return;
         }
         if self.mode == Mode::Ready {
             let on_toolbar = self
@@ -1260,8 +1263,8 @@ unsafe extern "system" fn window_proc(
                     if state.text_session.is_some() {
                         state.apply_ime(window, message, lparam);
                     }
-                    // SAFETY: IME messages must reach DefWindowProc so the candidate window tracks this HWND.
-                    return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+                    // IME messages must reach DefWindowProc so the candidate window tracks this HWND.
+                    return DefWindowProcW(window, message, wparam, lparam);
                 }
                 WM_LBUTTONDOWN => {
                     let shift = key_down_now(VK_SHIFT);

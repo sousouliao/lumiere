@@ -742,6 +742,7 @@ pub(crate) struct RenderStyle {
     pub show_selection_chrome: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_annotations(
     context: &ID2D1DeviceContext,
     resources: &RenderResources,
@@ -1051,21 +1052,24 @@ unsafe fn draw_text_kind(
     else {
         return Ok(());
     };
-    draw_text_run(
-        context,
-        factory,
-        resources,
-        text,
-        *text_origin,
-        *wrap_width,
-        *color,
-        *font_px,
-        None,
-        None,
-        None,
-        origin,
-        scale,
-    )
+    // SAFETY: Caller owns the active Direct2D draw and the DirectWrite factory.
+    unsafe {
+        draw_text_run(
+            context,
+            factory,
+            resources,
+            text,
+            *text_origin,
+            *wrap_width,
+            *color,
+            *font_px,
+            None,
+            None,
+            None,
+            origin,
+            scale,
+        )
+    }
 }
 
 unsafe fn draw_text_session(
@@ -1077,23 +1081,27 @@ unsafe fn draw_text_session(
     scale: f32,
 ) -> Result<()> {
     let display = session.display();
-    draw_text_run(
-        context,
-        factory,
-        resources,
-        &display.text,
-        session.origin,
-        session.wrap_width,
-        session.color,
-        session.font_px,
-        display.marked,
-        display.selection,
-        Some(display.caret_utf16),
-        origin,
-        scale,
-    )
+    // SAFETY: Caller owns the active Direct2D draw and the DirectWrite factory.
+    unsafe {
+        draw_text_run(
+            context,
+            factory,
+            resources,
+            &display.text,
+            session.origin,
+            session.wrap_width,
+            session.color,
+            session.font_px,
+            display.marked,
+            display.selection,
+            Some(display.caret_utf16),
+            origin,
+            scale,
+        )
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn draw_text_run(
     context: &ID2D1DeviceContext,
     factory: &IDWriteFactory,

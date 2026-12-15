@@ -139,6 +139,7 @@ impl Presenter {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         selection: Option<Rect>,
@@ -162,6 +163,7 @@ impl Presenter {
         unsafe { self.swap.Present(0, DXGI_PRESENT::default()).ok() }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render(
         &self,
         selection: Option<Rect>,
@@ -987,7 +989,7 @@ mod tests {
             ] {
                 // Read before Present rotates the flip-model back buffers.
                 presenter
-                    .render(selection, (-1.0, -1.0), phase, &store, None, None)
+                    .render(selection, (-1.0, -1.0), phase, &store, None, None, None)
                     .unwrap();
                 let rendered = device.readback(&presenter.target, 128, 96, None).unwrap();
                 assert_eq!(
@@ -1039,7 +1041,7 @@ mod tests {
         }
         presenter.attach(&frame.texture, 1.0, 1.0).unwrap();
         presenter
-            .render(None, (-1.0, -1.0), Phase::Hover, &store, None, None)
+            .render(None, (-1.0, -1.0), Phase::Hover, &store, None, None, None)
             .unwrap();
         let sealed = device.readback(&presenter.target, 128, 96, None).unwrap();
         let expect = pack([1.5, 0.25, -0.25, 1.0]);
