@@ -556,3 +556,32 @@ fn retained_gpu_frame_crop_is_exact_after_the_overlay_was_visible() {
         crop.width, crop.height, crop.x, crop.y
     );
 }
+
+#[test]
+fn hover_over_toolbar_item_sets_hovered() {
+    let mut state = interaction();
+    state.mode = Mode::Ready;
+    state.selection = Some(Rect {
+        left: 100.0,
+        top: 100.0,
+        right: 500.0,
+        bottom: 360.0,
+    });
+    state.sync_layout();
+    let layout = state.cached_layout.as_ref().unwrap();
+    let y = (layout.bar_rect.top + layout.bar_rect.bottom) * 0.5;
+    let mut found = None;
+    let mut x = layout.bar_rect.left + 10.0;
+    while x < layout.bar_rect.right - 10.0 {
+        if let Some(hit) = layout.hit_test((x, y))
+            && hit != ToolbarHit::BarBody
+        {
+            found = Some((x, y, hit));
+            break;
+        }
+        x += 2.0;
+    }
+    let (x, y, hit) = found.unwrap();
+    state.pointer_move(input(x as i16, y as i16), false);
+    assert_eq!(state.toolbar.hovered, Some(hit));
+}

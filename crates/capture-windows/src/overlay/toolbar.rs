@@ -473,7 +473,15 @@ impl ToolbarLayout {
                     }
                     ToolbarHit::AttributeToggle => {
                         let open = toolbar.subbar_mode(store).is_some();
-                        if open || is_hovered || is_pressed {
+                        if open {
+                            context.FillRoundedRectangle(&pill, &resources.accent_tint);
+                            context.DrawRoundedRectangle(
+                                &pill,
+                                &resources.accent_border,
+                                scale,
+                                None,
+                            );
+                        } else if is_hovered || is_pressed {
                             context.FillRoundedRectangle(&pill, &resources.surface_hover);
                         }
                         if spotlight_ctx {

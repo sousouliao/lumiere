@@ -379,24 +379,27 @@ impl Presenter {
                     }
 
                     if let Some(pill) = &readout {
-                        let x = (r.left as f32).clamp(0.0, (self.width - pill.width).max(0.0));
+                        let edge = 8.0 * scale;
+                        let x =
+                            (r.left as f32).clamp(edge, (self.width - pill.width - edge).max(edge));
                         let y = if ready {
-                            let above = r.top as f32 - 8.0 * scale - pill.height;
-                            if above >= 8.0 * scale {
+                            let above = r.top as f32 - edge - pill.height;
+                            if above >= edge {
                                 above
                             } else {
-                                (r.top as f32 + 8.0 * scale)
-                                    .clamp(0.0, (self.height - pill.height).max(0.0))
+                                (r.top as f32 + edge)
+                                    .clamp(edge, (self.height - pill.height - edge).max(edge))
                             }
                         } else {
-                            let below = r.bottom as f32 + 8.0 * scale;
+                            let below = r.bottom as f32 + edge;
                             let bottom_limit = self.height
                                 - 16.0 * scale
-                                - hint.as_ref().map_or(0.0, |hint| hint.height + 8.0 * scale);
+                                - hint.as_ref().map_or(0.0, |hint| hint.height + edge);
                             if below + pill.height <= bottom_limit {
                                 below
                             } else {
-                                (r.top as f32 - 8.0 * scale - pill.height).max(0.0)
+                                (r.top as f32 - edge - pill.height)
+                                    .clamp(edge, (self.height - pill.height - edge).max(edge))
                             }
                         };
                         self.draw_pill(pill, (x, y), capturing);

@@ -160,6 +160,18 @@ impl State {
         } else {
             None
         };
+        self.refresh_toolbar_hover();
+    }
+
+    fn refresh_toolbar_hover(&mut self) {
+        let interactive = matches!(self.drag, None | Some(DragAction::ToolbarPress(_)));
+        self.toolbar.hovered = if self.mode == Mode::Ready && interactive {
+            self.cached_layout
+                .as_ref()
+                .and_then(|layout| layout.hit_test(self.pointer))
+        } else {
+            None
+        };
     }
 
     fn hover(&self) -> Option<Rect> {
@@ -649,10 +661,6 @@ impl State {
                 self.drag = Some(DragAction::MoveSelection { last: self.pointer });
             }
             Some(DragAction::ToolbarPress(pressed)) => {
-                self.toolbar.hovered = self
-                    .cached_layout
-                    .as_ref()
-                    .and_then(|l| l.hit_test(self.pointer));
                 self.drag = Some(DragAction::ToolbarPress(pressed));
             }
             Some(DragAction::DrawAnnotation { start, mut kind }) => {
@@ -752,15 +760,9 @@ impl State {
                     pushed_undo,
                 });
             }
-            None => {
-                if self.mode == Mode::Ready {
-                    self.toolbar.hovered = self
-                        .cached_layout
-                        .as_ref()
-                        .and_then(|l| l.hit_test(self.pointer));
-                }
-            }
+            None => {}
         }
+        self.refresh_toolbar_hover();
         self.dirty = true;
     }
 
@@ -800,12 +802,8 @@ impl State {
             }
             Some(DragAction::ToolbarPress(pressed)) => {
                 self.toolbar.pressed = None;
-                let current = self
-                    .cached_layout
-                    .as_ref()
-                    .and_then(|l| l.hit_test(self.pointer));
-                self.toolbar.hovered = current;
-                if current == Some(pressed) {
+                self.refresh_toolbar_hover();
+                if self.toolbar.hovered == Some(pressed) {
                     self.activate_toolbar_hit(pressed);
                 }
             }
